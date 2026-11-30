@@ -1,0 +1,74 @@
+.terminal-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: var(--overlay);
+}
+
+.terminal-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1200px, 100%);
+  height: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.terminal-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.terminal-dialog-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  font-size: 0.85rem;
+}
+
+.terminal-dialog-title span {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.terminal-dialog-title .terminal-dialog-phase-connected { color: var(--success); }
+.terminal-dialog-title .terminal-dialog-phase-closed { color: var(--error); }
+
+.terminal-dialog-closed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 16px;
+  font-size: 0.78rem;
+  color: var(--error);
+  white-space: pre-wrap;
+  background: var(--error-bg);
+}
+
+/* xterm 이 이 상자를 글자 칸으로 채운다. (크기는 addon-fit 이 맞춘다) */
+.terminal-dialog-screen {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 0 8px 12px;
+  overflow: hidden;
+}
+
+.terminal-dialog-hint {
+  padding: 8px 16px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border-soft);
+}

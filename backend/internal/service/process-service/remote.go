@@ -130,6 +130,24 @@ func (r *remote) client(key string, server Server) (*ssh.Client, error) {
 		return client, nil
 	}
 
+	client, err := r.dial(server)
+	if err != nil {
+		return nil, err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// 동시에 연결한 다른 요청이 먼저 넣었으면 그것을 쓴다.
+	if existing := r.clients[key]; existing != nil {
+		client.Close()
+		return existing, nil
+	}
+	r.clients[key] = client
+	return client, nil
+}
+
+// dial 은 새 SSH 연결을 연다. (재사용하지 않는 연결은 터미널처럼 부른 쪽이 닫는다)
+func (r *remote) dial(server Server) (*ssh.Client, error) {
 	password := server.Password
 	client, err := ssh.Dial("tcp", server.addr(), &ssh.ClientConfig{
 		User: server.User,
@@ -150,15 +168,6 @@ func (r *remote) client(key string, server Server) (*ssh.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ssh %s@%s 접속 실패: %w", server.User, server.addr(), err)
 	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	// 동시에 연결한 다른 요청이 먼저 넣었으면 그것을 쓴다.
-	if existing := r.clients[key]; existing != nil {
-		client.Close()
-		return existing, nil
-	}
-	r.clients[key] = client
 	return client, nil
 }
 

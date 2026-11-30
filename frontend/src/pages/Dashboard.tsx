@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Icon from '../components/Icon/Icon';
 import Header from '../components/Header/Header';
+import TerminalDialog from '../components/TerminalDialog/TerminalDialog';
 import ConfigEditor from '../components/ConfigEditor/ConfigEditor';
 import LogViewer, { FileRoot } from '../components/LogViewer/LogViewer';
 import WatchEditor from '../components/WatchEditor/WatchEditor';
@@ -48,6 +49,8 @@ const Dashboard: React.FC<DashboardProps> = ({ slug, navigate, onLogout }) => {
   const [doc, setDoc] = useState<(typeof DOCS)[number] | null>(null);
   /** 열려 있는 프로그램 설치 창의 서버 */
   const [installTarget, setInstallTarget] = useState<ServerEntry | null>(null);
+  /** 열려 있는 터미널 창의 서버 */
+  const [terminalTarget, setTerminalTarget] = useState<ServerEntry | null>(null);
   /** 검색에 가려진 카드를 골랐을 때, 검색을 지우고 다시 그려진 뒤 스크롤할 대상 */
   const [pendingScrollId, setPendingScrollId] = useState<string | null>(null);
 
@@ -97,6 +100,7 @@ const Dashboard: React.FC<DashboardProps> = ({ slug, navigate, onLogout }) => {
   const closeWatch = useCallback(() => setWatchTarget(null), []);
   const closeUpdate = useCallback(() => setUpdateTarget(null), []);
   const closeInstall = useCallback(() => setInstallTarget(null), []);
+  const closeTerminalDialog = useCallback(() => setTerminalTarget(null), []);
   const closeDoc = useCallback(() => setDoc(null), []);
   /** 화면 밖(설치 · 자동 조건)에서 설정이 바뀌면 서버가 돌려준 설정으로 바꾸고 상태를 다시 읽는다. */
   const applyConfig = useCallback(
@@ -239,6 +243,7 @@ const Dashboard: React.FC<DashboardProps> = ({ slug, navigate, onLogout }) => {
                         onActionDone={status.refresh}
                         onUpdateProgram={() => setUpdateTarget(server)}
                         onInstallProgram={() => setInstallTarget(server)}
+                        onOpenTerminal={() => setTerminalTarget(server)}
                         onConfigSaved={applyConfig}
                       />
                     );
@@ -278,6 +283,7 @@ const Dashboard: React.FC<DashboardProps> = ({ slug, navigate, onLogout }) => {
           onClose={closeInstall}
         />
       )}
+      {terminalTarget && <TerminalDialog server={terminalTarget} onClose={closeTerminalDialog} />}
       {updateTarget && (
         <ProgramUpdate
           server={updateTarget}

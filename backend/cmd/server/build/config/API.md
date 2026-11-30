@@ -360,6 +360,36 @@ PID 1 · 커널 스레드(`[kworker/0:1]` 등) · 상태 확인용 `ps` 는 뺍�
 | `415` | `Content-Type: application/x-tar` 가 아님 |
 | `502` | SSH 실패, 홈 폴더 밖, 서버 쪽 종류가 다름(폴더 ↔ 파일), 권한 없음, 중간에 끊김 |
 
+### POST /api/servers/:id/terminal
+
+`{"cols": 80, "rows": 24}` (글자 수) → `{"id": "<터미널 id>"}`. 서버에 새 SSH 연결을 열고 pty(`xterm-256color`) 로그인 셸을 시작합니다.
+공용 SSH 연결과 따로 열기 때문에 설정을 저장해도 끊기지 않습니다. 30초 안에 출력 받기(`output`)를 시작하지 않으면 닫습니다.
+
+| 상태 코드 | 의미 |
+|---|---|
+| `400` | 크기가 없거나 범위 밖 (1 ~ 1000 × 1 ~ 500) |
+| `404` | 없는 서버 |
+| `429` | 이미 20개가 열려 있음 |
+| `502` | SSH 접속 · pty · 셸 시작 실패 |
+
+### GET /api/terminals/:tid/output
+
+터미널 출력(바이트 그대로, `application/octet-stream`)을 셸이 끝날 때까지 이어서 보냅니다. **이 요청이 끝나면(창 · 탭을 닫음) 셸과 SSH 연결도 닫습니다.**
+한 터미널에 한 번만 붙을 수 있고(`409`), 없거나 닫혔으면 `404` 입니다. 로그인 헤더가 필요해서 화면은 `EventSource` 대신 `fetch` 의 스트림 응답으로 읽습니다.
+
+### POST /api/terminals/:tid/input
+
+키 입력 · 붙여 넣기(UTF-8 바이트, `Content-Type: application/octet-stream`, 최대 64KB) → `204`. 화면은 순서가 바뀌지 않도록 한 번에 하나씩 보내고, 그동안 들어온 입력은 모아서 보냅니다.
+닫힌 터미널이면 `404` 또는 `410`.
+
+### POST /api/terminals/:tid/resize
+
+`{"cols": 120, "rows": 40}` → `204`. 화면 크기가 바뀌면 서버에 알려 `vim` · `top` 이 다시 그리게 합니다.
+
+### DELETE /api/terminals/:tid
+
+터미널을 닫습니다. 이미 닫혔어도 `204`.
+
 ### GET /api/health
 
 서버 동작 확인용입니다. 응답 `200` `{"status": "ok"}`

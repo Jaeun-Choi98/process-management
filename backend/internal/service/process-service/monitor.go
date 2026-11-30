@@ -82,6 +82,8 @@ type Monitor struct {
 	watches map[string]*watchState
 	// 자동 재시작 감시를 멈춘다. (StartWatchdog 전에는 nil)
 	stopWatchdog context.CancelFunc
+	// 화면에서 연 서버 터미널 (id → 터미널)
+	terminals map[string]*Terminal
 }
 
 func NewMonitor(store *Store, knownHostsPath string) *Monitor {
@@ -92,6 +94,7 @@ func NewMonitor(store *Store, knownHostsPath string) *Monitor {
 		serverLocks: map[string]*sync.Mutex{},
 		busy:        map[string]bool{},
 		watches:     map[string]*watchState{},
+		terminals:   map[string]*Terminal{},
 	}
 }
 
@@ -107,6 +110,7 @@ func (m *Monitor) Close() {
 	if m.stopWatchdog != nil {
 		m.stopWatchdog()
 	}
+	m.closeTerminals()
 	m.remote.closeAll()
 }
 

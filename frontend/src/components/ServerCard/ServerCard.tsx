@@ -28,6 +28,8 @@ interface ServerCardProps {
   onUpdateProgram: () => void;
   /** 프로그램 설치 창을 연다. */
   onInstallProgram: () => void;
+  /** 서버 터미널 창을 연다. */
+  onOpenTerminal: () => void;
   /** 실행 판단 조건을 자동으로 정해 저장하면 서버가 돌려준 전체 설정으로 호출한다. */
   onConfigSaved: (config: ProcessConfig) => void;
 }
@@ -55,7 +57,7 @@ const autoRestartBadge = (process: ProcessEntry, watch: WatchStatus | undefined,
 };
 
 /** 서버 하나의 SSH 접속 상태와, 그 서버에서 확인한 프로세스별 실행 상태 · 로그 · 시작/중지 버튼 */
-const ServerCard: React.FC<ServerCardProps> = ({ server, processes, status, state: serverState, onOpenFiles, onEditWatch, onActionDone, onUpdateProgram, onInstallProgram, onConfigSaved }) => {
+const ServerCard: React.FC<ServerCardProps> = ({ server, processes, status, state: serverState, onOpenFiles, onEditWatch, onActionDone, onUpdateProgram, onInstallProgram, onOpenTerminal, onConfigSaved }) => {
   /** 프로세스 id → 진행 중인 동작 */
   const [busy, setBusy] = useState<Record<string, Action>>({});
   const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
@@ -143,6 +145,9 @@ const ServerCard: React.FC<ServerCardProps> = ({ server, processes, status, stat
         </button>
         <button className="btn-text" onClick={onUpdateProgram} title="서버의 폴더 · 파일을 내 PC 의 것으로 바꿉니다">
           프로그램 업데이트
+        </button>
+        <button className="btn-text" onClick={onOpenTerminal} title={`이 서버에 ${server.user} 계정으로 접속한 터미널을 엽니다`}>
+          터미널
         </button>
       </header>
 

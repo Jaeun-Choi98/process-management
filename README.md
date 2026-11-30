@@ -14,6 +14,8 @@
 - **정해진 명령만 실행**: 설정에는 명령을 적지 않고, 프로세스를 찾을 조건(`matchName` · `matchArgs` 또는 `matchRegex`)과 로그 · INI 파일 패턴 ·
   시작 스크립트 경로만 적습니다. Go 서버가 `ps`, `ls`, `tail`, `kill -TERM <PID>`, `nohup <스크립트>` 만 만들어
   실행하며, 설정의 경로는 셸 특수문자가 없는 절대 경로만 허용합니다.
+  예외는 **터미널**(서버 카드의 `터미널` 버튼)입니다. 로그인한 사람이 서버 계정(`user`)의 셸에서 아무 명령이나 실행할 수 있으므로,
+  화면 로그인 계정을 서버 계정처럼 관리해야 합니다.
 - **파일은 시작 스크립트 폴더 기준으로**: 로그 · INI 화면에는 폴더를 둘러보는 기능이 없고, 정해진 패턴에 맞는 파일만 보입니다.
   패턴을 비워 두면 로그는 시작 스크립트 폴더의 한 단계 위 폴더부터 6단계까지의 `*.log` (예: `bin/start.sh` 옆의 `logs/` 도 찾음, 위 폴더가 `/home` 처럼 너무 얕으면 시작 스크립트 폴더부터 5단계), INI 는 시작 스크립트 폴더 아래 3단계까지의 `*.ini` 를 찾습니다.
   (`/opt/shelter/start.sh` → `/opt/shelter/*.log`, `/opt/shelter/*/*.log` … `/opt/shelter/*/*/*/*/*.log`)
@@ -209,12 +211,13 @@ frontend/src/
   components/
     Header/                  그룹 탭 (/all: 전체 + 모든 그룹, /uw: 그 그룹만)
     StatusSidebar/           그룹 · 서버 상태 사이드바 (클릭 시 카드로 이동)
-    ServerCard/              서버 1대: 접속 상태 + 프로세스 표 + 자동 재시작 상태 + 로그 · INI · 조건 · 시작 · 중지 버튼
+    ServerCard/              서버 1대: 접속 상태 + 프로세스 표 + 자동 재시작 상태 + 로그 · INI · 조건 · 시작 · 중지 버튼, 설치 · 업데이트 · 터미널
     LogViewer/               패턴에 맞는 로그 · INI 파일 목록 → 로그 보기 (줄 수, 필터, 자동 새로고침) 또는 INI 편집
     IniEditor/               INI 파일 편집 · 저장 (CRLF 유지, 동시 수정 감지)
     WatchEditor/             '조건' 창: 실행 판단 조건 · 자동 재시작 변경, 지금 맞는 프로세스 확인
     ConfigEditor/            그룹 · 서버 · 프로세스 편집 / 가져오기 / 내보내기 (그룹 주소에서는 그 그룹만)
     MarkdownDialog/          config/README.md · API.md 를 팝업으로 표시 (사이드바 아래 버튼)
+    TerminalDialog/          서버 터미널 창 (xterm.js, 출력은 fetch 스트림 · 입력은 POST)
   pages/Login.tsx            로그인 화면 (새 탭 · 새 브라우저 · 토큰 만료 시)
   pages/Dashboard.tsx        그룹 → 서버 → 프로세스 화면 구성, 검색, 사이드바 이동
   App.tsx                    로그인 여부, 경로 라우팅 (/ → /all)
@@ -233,6 +236,7 @@ backend/
     service/process-service/
       config.go              설정 타입 · 검사 · 저장 (비밀번호 유지 규칙)
       remote.go              SSH 연결 재사용 · 명령 실행 · known_hosts 확인
+      terminal.go            서버 터미널 (터미널마다 따로 SSH 연결 + pty 셸, 출력 받기가 끝나면 닫음)
       monitor.go             ps 로 상태 확인, kill · 시작 스크립트로 제어
       files.go               패턴에 맞는 로그 · INI 파일 목록(ls), 로그 tail, INI 읽기 · 쓰기, 경로 확인
       match.go               실행 판단 조건 (상태 · 중지 · 자동 재시작 공통), 예전 match · watch 설정 변환

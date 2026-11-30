@@ -73,6 +73,13 @@ func (ctl *Controller) RoutePath(router *gin.Engine) {
 	api.DELETE("/uploads/:id", handleDeleteUpload(uploads))
 	api.POST("/servers/:id/install-upload", requireJSON, handleInstallUpload(monitor, uploads))
 	api.POST("/servers/:id/update-upload", requireJSON, handleUpdateUpload(monitor, uploads))
+
+	// 서버 터미널: 열기 → 출력 받기(창을 닫을 때까지) · 입력 보내기 · 크기 바꾸기 → 닫기
+	api.POST("/servers/:id/terminal", requireJSON, handleOpenTerminal(monitor))
+	api.GET("/terminals/:tid/output", handleTerminalOutput(monitor))
+	api.POST("/terminals/:tid/input", requireContentType("application/octet-stream"), handleTerminalInput(monitor))
+	api.POST("/terminals/:tid/resize", requireJSON, handleTerminalResize(monitor))
+	api.DELETE("/terminals/:tid", handleCloseTerminal(monitor))
 }
 
 // handleLogConfig 는 현재 로그 레벨을 돌려준다. 쿼리를 주면 레벨을 바꾼 뒤 돌려준다.

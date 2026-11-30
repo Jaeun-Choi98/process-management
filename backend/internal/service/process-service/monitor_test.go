@@ -65,16 +65,32 @@ func startSSHServer(t *testing.T, password string) (host string, port int) {
 					go func() {
 						defer channel.Close()
 						for req := range requests {
-							if req.Type != "exec" {
+							var payload struct{ Command string }
+							switch req.Type {
+							case "exec":
+								ssh.Unmarshal(req.Payload, &payload)
+							case "shell":
+								// 터미널: 진짜 pty 없이 sh 가 표준 입력에서 명령을 읽는다.
+								payload.Command = "sh"
+							case "pty-req", "window-change":
+								if req.WantReply {
+									req.Reply(true, nil)
+								}
+								continue
+							default:
 								req.Reply(false, nil)
 								continue
 							}
-							var payload struct{ Command string }
-							ssh.Unmarshal(req.Payload, &payload)
 							req.Reply(true, nil)
 
 							cmd := exec.Command("sh", "-c", payload.Command)
 							cmd.Stdin, cmd.Stdout, cmd.Stderr = channel, channel, channel.Stderr()
+							if req.Type == "shell" {
+								// 셸이 끝나면(exit) 입력을 기다리지 않고 채널을 닫는다. (실제 sshd 처럼)
+								cmd.Stdin = nil
+								stdin, _ := cmd.StdinPipe()
+								go func() { io.Copy(stdin, channel); stdin.Close() }()
+							}
 							status := 0
 							if err := cmd.Run(); err != nil {
 								status = 1
