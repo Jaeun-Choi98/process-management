@@ -111,8 +111,8 @@ const legacyPatterns = (process: object) => {
 type PickField = 'startScript' | 'logFiles' | 'iniFiles';
 const PICK_TEXT: Record<PickField, { title: string; help: string }> = {
   startScript: { title: '시작 스크립트 고르기', help: '서버에서 시작 스크립트를 고릅니다' },
-  logFiles: { title: '로그 폴더 고르기', help: '서버에서 로그가 쌓이는 폴더를 고릅니다 (그 폴더와 아래 두 단계 폴더의 *.log 를 봅니다)' },
-  iniFiles: { title: 'INI 파일 고르기', help: '서버에서 INI 파일을 고릅니다 (여러 번 고르면 더해집니다)' },
+  logFiles: { title: '로그 폴더 고르기', help: '서버에서 로그가 쌓이는 폴더를 고릅니다 (그 폴더와 아래 두 단계 폴더의 *.log 를 봅니다. 고르면 칸의 내용을 바꿉니다)' },
+  iniFiles: { title: 'INI 파일 고르기', help: '서버에서 INI 파일을 고릅니다 (고르면 칸의 내용을 바꿉니다)' },
 };
 
 const SECTION_TITLE: Record<Section, string> = { groups: '그룹', servers: '서버', processes: '프로세스' };
@@ -229,8 +229,9 @@ const ConfigEditor: React.FC<ConfigEditorProps> = ({ config, scope, onSave, onCl
   /**
    * 찾아보기로 고른 경로를 칸에 넣는다.
    *   시작 스크립트: 기본 폴더 아래면 상대 경로로 바꿔 넣는다.
-   *   로그 폴더: 그 폴더와 한 단계 아래의 모든 파일(폴더/*, 폴더/*\/*)을 패턴에 더한다.
-   *   INI 파일: 그 파일을 패턴에 더한다.
+   *   로그 폴더: 칸을 그 폴더의 패턴(폴더/*.log, 폴더/*\/*.log, 폴더/*\/*\/*.log)으로 바꾼다.
+   *   INI 파일: 칸을 그 파일로 바꾼다.
+   *   (고를 때마다 덮어쓴다. 여러 개가 필요하면 칸에 쉼표로 직접 더 적는다)
    */
   const pickPath = (path: string) => {
     if (!picker) return;
@@ -238,9 +239,7 @@ const ConfigEditor: React.FC<ConfigEditorProps> = ({ config, scope, onSave, onCl
     if (field === 'startScript') {
       updateRow('processes', rowKey, field, path.startsWith(`${baseDir}/`) ? path.slice(baseDir.length + 1) : path);
     } else {
-      const current = patternList(rows.processes.find(r => r.key === rowKey)?.[field] ?? '') ?? [];
-      const added = field === 'logFiles' ? logDirPatterns(path) : [path];
-      updateRow('processes', rowKey, field, [...current, ...added.filter(p => !current.includes(p))].join(', '));
+      updateRow('processes', rowKey, field, (field === 'logFiles' ? logDirPatterns(path) : [path]).join(', '));
     }
     setPicker(null);
   };
