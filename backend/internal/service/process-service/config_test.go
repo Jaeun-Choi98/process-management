@@ -121,7 +121,7 @@ func TestLoadMigratesToFilePatterns(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprint(c.Processes[0].LogFiles, c.Processes[1].LogFiles, c.Processes[1].IniFiles, c.Processes[2].LogFiles)
-	want := "[/var/log/app/app.log] [/data/logs/* /data/logs/*/*] [/data/conf/*.ini /data/conf/*/*.ini] [/opt/c/logs/*.log]"
+	want := "[/var/log/app/app.log] [/data/logs/*.log /data/logs/*/*.log /data/logs/*/*/*.log] [/data/conf/*.ini /data/conf/*/*.ini] [/opt/c/logs/*.log]"
 	if got != want {
 		t.Errorf("migrated = %s\nwant       %s", got, want)
 	}

@@ -76,6 +76,17 @@ export function effectivePatterns(
   return { patterns };
 }
 
+/** 업데이트할 때 적는 버전 (Go 서버 versionPattern 과 같은 규칙). 버전 폴더 이름(<이름>@<버전>)에 그대로 쓴다. */
+export const VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$/;
+
+/**
+ * 로그 폴더 하나를 패턴으로 바꾼다. 그 폴더와 아래 두 단계 폴더의 *.log (logs/2026/11/app.log 까지)
+ * 설정에서 로그 폴더를 [찾아보기]로 고를 때와 예전 설정의 logDir 에 쓴다. (Go 서버 logDirPatterns 와 같은 규칙)
+ */
+export function logDirPatterns(dir: string): string[] {
+  return [`${dir}/*.log`, `${dir}/*/*.log`, `${dir}/*/*/*.log`];
+}
+
 // 로그 · INI 파일 패턴의 문제를 돌려준다. (문제가 없으면 '') Go 서버의 checkFilePattern 과 같은 규칙이다.
 //
 //   허용: /opt/app/logs/*.log, /opt/app/logs/*, /opt/app/logs/*/*.log, /opt/app/conf/app.ini

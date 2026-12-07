@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from '../Icon/Icon';
-import { ProcessEntry, RemoteDir, RemoteEntry, ServerEntry, UpdateResult } from '../../types/config';
+import { ProcessEntry, RemoteDir, RemoteEntry, ServerEntry, UpdateResult, VersionList } from '../../types/config';
 import { requestApi, uploadApi } from '../../api/client';
 import { ARCHIVE_ACCEPT, archiveBaseName, deleteUpload, saveUpload } from '../../api/uploads';
 import { buildTar } from '../../utils/tar';
 import { buildLocalTree, describeLocal, Kind, LocalNode, tarEntries, treeFromUpload } from '../../utils/localFiles';
 import { formatDateTime, formatSize } from '../../utils/format';
-import { baseDirOf, hasCondition, scriptPath } from '../../utils/schema';
+import { baseDirOf, hasCondition, scriptPath, VERSION_PATTERN } from '../../utils/schema';
 import './ProgramUpdate.css';
 
 interface ProgramUpdateProps {
@@ -67,12 +67,19 @@ const ProgramUpdate: React.FC<ProgramUpdateProps> = ({ server, processes, onRest
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<UpdateResult | null>(null);
+  /** 마지막으로 한 일의 결과 (업데이트 또는 다른 버전으로 바꾸기) */
+  const [result, setResult] = useState<(UpdateResult & { switched: boolean }) | null>(null);
   /** 업데이트 후 재시작할 프로세스 id */
   const [restartIds, setRestartIds] = useState<Set<string>>(new Set());
   /** 업데이트 후 재시작 중인 프로세스 이름 (진행 표시) */
   const [restarting, setRestarting] = useState<string | null>(null);
   const [restartResults, setRestartResults] = useState<RestartResult[]>([]);
+  /**
+   * 업데이트 버튼을 누르면 여는 '새 버전' 창. current: 서버에 적힌 지금 버전 (undefined: 읽는 중, '': 기록 없음, null: 읽지 못함)
+   */
+  const [versionAsk, setVersionAsk] = useState<{ current: string | null | undefined; value: string } | null>(null);
+  /** '다른 버전으로' 창. list: 읽는 중이면 null */
+  const [versionPick, setVersionPick] = useState<{ list: VersionList | null; error: string | null; selected: string | null } | null>(null);
   /** 올린 바이트 수 / 전체. 다 올린 뒤에는 서버가 확인하고 바꾸는 동안 기다린다. */
   const [progress, setProgress] = useState<{ loaded: number; total: number; doneText: string } | null>(null);
 
@@ -136,14 +143,22 @@ const ProgramUpdate: React.FC<ProgramUpdateProps> = ({ server, processes, onRest
     if (archive) void deleteUpload(archive.id);
     onClose();
   };
+  const versionAskOpen = versionAsk !== null;
+  const versionPickOpen = versionPick !== null;
   const closeRef = useRef(close);
   closeRef.current = close;
 
   useEffect(() => {
-    const closeOnEscape = (e: KeyboardEvent) => e.key === 'Escape' && !busy && closeRef.current();
+    // '새 버전' · '다른 버전으로' 창이 열려 있으면 그 창만 닫는다.
+    const closeOnEscape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || busy) return;
+      if (versionAskOpen) setVersionAsk(null);
+      else if (versionPickOpen) setVersionPick(null);
+      else closeRef.current();
+    };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [busy]);
+  }, [busy, versionAskOpen, versionPickOpen]);
 
   /** 내 PC 쪽에 보여줄 것을 바꾼다. 고른 것이 하나뿐이므로 바로 선택해 둔다. 전에 받아 둔 압축 파일은 지운다. */
   const showLocal = (root: LocalNode) => {
@@ -243,23 +258,23 @@ const ProgramUpdate: React.FC<ProgramUpdateProps> = ({ server, processes, onRest
   const mismatch = remoteSelectedKind !== null && localSelected !== null && remoteSelectedKind !== localSelected.kind;
   const ready = remoteSelectedKind !== null && localSelected !== null && !mismatch && !busy;
 
-  const runUpdate = async () => {
+  /** 업데이트 버튼: 서버에 적힌 지금 버전을 읽어 '새 버전' 창을 연다. (지금 버전을 고쳐 쓰기 쉽게 미리 채운다) */
+  const askVersion = async () => {
+    if (!remoteSelected) return;
+    setVersionAsk({ current: undefined, value: '' });
+    try {
+      const { current } = await requestApi<VersionList>(`${base}/versions?${new URLSearchParams({ path: remoteSelected.path })}`);
+      setVersionAsk(ask => (ask && ask.current === undefined ? { current, value: ask.value || current } : ask));
+    } catch {
+      setVersionAsk(ask => (ask && ask.current === undefined ? { ...ask, current: null } : ask));
+    }
+  };
+
+  const runUpdate = async (version: string) => {
     if (!remoteSelected || !localSelected || !remoteSelectedKind) return;
     const name = baseName(remoteSelected.path);
-    const kindText = KIND_TEXT[remoteSelectedKind];
     const restartTargets = processes.filter(p => restartIds.has(p.id) && !restartProblem(p));
-    if (
-      !window.confirm(
-        `${serverLabel} 의 ${kindText}\n${remoteSelected.path}\n\n` +
-          `내 PC 의 '${localLabel}' (${describeLocal(localSelected)}) 로 바꿀까요?\n` +
-          `기존 ${kindText}은(는) ${name}.bak.<날짜-시각> 으로 이름을 바꿔 남깁니다.` +
-          (localSelected.name !== name ? `\n올라간 ${kindText}의 이름은 서버 쪽 이름(${name})을 따릅니다.` : '') +
-          (restartTargets.length > 0
-            ? `\n\n업데이트가 끝나면 다음 프로세스를 재시작합니다: ${restartTargets.map(p => p.label || p.id).join(', ')}`
-            : '\n\n재시작할 프로세스를 고르지 않았습니다. (프로세스는 그대로 실행됩니다)')
-      )
-    )
-      return;
+    setVersionAsk(null);
 
     setBusy(true);
     setError(null);
@@ -273,18 +288,18 @@ const ProgramUpdate: React.FC<ProgramUpdateProps> = ({ server, processes, onRest
         updated = await requestApi<UpdateResult>(`${base}/update-upload`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ upload: archive.id, path: remoteSelected.path, sub: archiveSub }),
+          body: JSON.stringify({ upload: archive.id, path: remoteSelected.path, sub: archiveSub, version }),
         });
       } else {
         const body = buildTar(tarEntries(localSelected, name));
         const doneText = '다 올렸습니다. 서버에서 확인하고 바꾸는 중...';
         setProgress({ loaded: 0, total: body.size, doneText });
-        const query = new URLSearchParams({ path: remoteSelected.path, kind: remoteSelectedKind });
+        const query = new URLSearchParams({ path: remoteSelected.path, kind: remoteSelectedKind, version });
         updated = await uploadApi<UpdateResult>(`${base}/update?${query}`, body, 'application/x-tar', (loaded, total) =>
           setProgress({ loaded, total, doneText })
         );
       }
-      setResult(updated);
+      setResult({ ...updated, switched: false });
     } catch (e) {
       // 업데이트가 실패하면 재시작하지 않는다.
       setError(`업데이트하지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);
@@ -293,12 +308,53 @@ const ProgramUpdate: React.FC<ProgramUpdateProps> = ({ server, processes, onRest
       return;
     }
     setProgress(null);
+    await afterChange(restartTargets);
+  };
+
+  /** 업데이트 · 바꾸기가 성공한 뒤: 고른 프로세스를 재시작하고 서버 목록을 다시 읽는다. */
+  const afterChange = async (restartTargets: ProcessEntry[]) => {
     try {
       if (restartTargets.length > 0) await restartSelected(restartTargets);
       await loadRemote(remote?.path ?? '');
     } finally {
       setBusy(false);
     }
+  };
+
+  /** '다른 버전으로' 버튼: 고른 대상의 versions 폴더 목록을 읽어 창을 연다. */
+  const pickVersion = async () => {
+    if (!remoteSelected) return;
+    setVersionPick({ list: null, error: null, selected: null });
+    try {
+      const list = await requestApi<VersionList>(`${base}/versions?${new URLSearchParams({ path: remoteSelected.path })}`);
+      setVersionPick(pick => (pick ? { ...pick, list } : pick));
+    } catch (e) {
+      setVersionPick(pick => (pick ? { ...pick, error: e instanceof Error ? e.message : String(e) } : pick));
+    }
+  };
+
+  /** 고른 대상을 versions 폴더의 version 으로 바꾼다. 지금 것은 versions 로 옮긴다. */
+  const runSwitch = async (version: string) => {
+    if (!remoteSelected) return;
+    const restartTargets = processes.filter(p => restartIds.has(p.id) && !restartProblem(p));
+    setVersionPick(null);
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    setRestartResults([]);
+    try {
+      const switched = await requestApi<UpdateResult>(`${base}/switch-version`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: remoteSelected.path, version }),
+      });
+      setResult({ ...switched, switched: true });
+    } catch (e) {
+      setError(`버전을 바꾸지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);
+      setBusy(false);
+      return;
+    }
+    await afterChange(restartTargets);
   };
 
   const uploaded = progress !== null && progress.loaded >= progress.total;
@@ -513,7 +569,9 @@ const ProgramUpdate: React.FC<ProgramUpdateProps> = ({ server, processes, onRest
             {error && <div className="program-update-error">{error}</div>}
             {result && (
               <div className="program-update-ok">
-                업데이트했습니다: {result.path} (파일 {result.files.toLocaleString()}개, {formatSize(result.bytes)}). 이전 내용은 {result.backup} 에 있습니다.
+                {result.switched
+                  ? `버전을 바꿨습니다: ${result.path} → 버전 ${result.version}. 이전 프로그램은 ${result.backup} 에 옮겨 두었습니다.`
+                  : `업데이트했습니다: ${result.path} → 버전 ${result.version} (파일 ${result.files.toLocaleString()}개, ${formatSize(result.bytes)}). 이전 프로그램은 ${result.backup} 에 옮겨 두었습니다.`}
                 {restartResults.length === 0 && !restarting && ' 재시작한 프로세스는 없습니다. (실행 중이면 다시 시작해야 반영됩니다)'}
               </div>
             )}
@@ -528,12 +586,157 @@ const ProgramUpdate: React.FC<ProgramUpdateProps> = ({ server, processes, onRest
             <button className="btn btn-secondary" onClick={close} disabled={busy}>
               닫기
             </button>
-            <button className="btn btn-primary" onClick={runUpdate} disabled={!ready}>
+            <button
+              className="btn btn-secondary"
+              onClick={pickVersion}
+              disabled={remoteSelectedKind === null || busy}
+              title="고른 서버 폴더 · 파일을 versions 폴더에 있는 이전 버전으로 바꿉니다"
+            >
+              다른 버전으로
+            </button>
+            <button className="btn btn-primary" onClick={askVersion} disabled={!ready}>
               <Icon name="upload" />
               {busy ? (restarting ? '재시작 중...' : uploaded ? '바꾸는 중...' : `올리는 중 ${percent}%`) : '프로그램 업데이트'}
             </button>
           </div>
         </footer>
+
+        {versionPick && remoteSelected && remoteSelectedKind && (() => {
+          const name = baseName(remoteSelected.path);
+          const kindText = KIND_TEXT[remoteSelectedKind];
+          const { list, error: pickError, selected } = versionPick;
+          const restartTargets = processes.filter(p => restartIds.has(p.id) && !restartProblem(p));
+          return (
+            <div className="program-update-ask-backdrop" onMouseDown={e => e.target === e.currentTarget && setVersionPick(null)}>
+              <form
+                className="program-update-ask"
+                role="dialog"
+                aria-modal="true"
+                aria-label="다른 버전으로 바꾸기"
+                onSubmit={e => {
+                  e.preventDefault();
+                  if (selected) void runSwitch(selected);
+                }}
+              >
+                <strong>다른 버전으로 바꾸기</strong>
+                <p>
+                  {serverLabel} 의 {kindText} <code>{remoteSelected.path}</code> 를 같은 폴더의 <code>versions/{name}@&lt;버전&gt;</code> 중 하나로 바꿉니다.
+                  지금 {kindText}(버전 {list ? list.current || '기록 없음' : '...'})은(는) versions 로 옮겨 둡니다.
+                </p>
+                {pickError && <div className="program-update-error">{pickError}</div>}
+                {!list && !pickError && <div className="program-update-muted">버전 목록을 읽는 중...</div>}
+                {list && list.versions.length === 0 && (
+                  <div className="program-update-muted">versions 폴더에 {name} 의 이전 버전이 없습니다. (업데이트하면 이전 프로그램이 여기에 쌓입니다)</div>
+                )}
+                {list && list.versions.length > 0 && (
+                  <ul className="program-update-versions" role="radiogroup" aria-label="버전">
+                    {list.versions.map(v => {
+                      const usable = v.type === remoteSelectedKind;
+                      return (
+                        <li key={v.version}>
+                          <label className={usable ? undefined : 'program-update-muted'} title={usable ? v.path : `${kindText}이(가) 아니라 바꿀 수 없습니다`}>
+                            <input
+                              type="radio"
+                              name="version"
+                              value={v.version}
+                              checked={selected === v.version}
+                              disabled={!usable}
+                              onChange={() => setVersionPick({ ...versionPick, selected: v.version })}
+                            />
+                            <span className="program-update-name">{v.version}</span>
+                            <span className="program-update-meta">
+                              {v.type === 'file' ? `${formatSize(v.size)} · ` : ''}
+                              {v.modified}
+                            </span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                <p className="program-update-muted">
+                  {restartTargets.length > 0
+                    ? `바꾼 뒤 다음 프로세스를 재시작합니다: ${restartTargets.map(p => p.label || p.id).join(', ')}`
+                    : '재시작할 프로세스를 고르지 않았습니다. (프로세스는 그대로 실행됩니다)'}
+                </p>
+                <div className="program-update-actions">
+                  <button type="button" className="btn btn-secondary" onClick={() => setVersionPick(null)}>
+                    취소
+                  </button>
+                  <button type="submit" className="btn btn-primary" disabled={!selected}>
+                    {selected ? `${selected} 로 바꾸기` : '바꾸기'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          );
+        })()}
+
+        {versionAsk && remoteSelected && localSelected && remoteSelectedKind && (() => {
+          const name = baseName(remoteSelected.path);
+          const kindText = KIND_TEXT[remoteSelectedKind];
+          const value = versionAsk.value.trim();
+          const invalid = value !== '' && !VERSION_PATTERN.test(value);
+          const restartTargets = processes.filter(p => restartIds.has(p.id) && !restartProblem(p));
+          const current = versionAsk.current;
+          const moveTo = `versions/${name}@${current || 'prev-<날짜-시각>'}`;
+          return (
+            <div className="program-update-ask-backdrop" onMouseDown={e => e.target === e.currentTarget && setVersionAsk(null)}>
+              <form
+                className="program-update-ask"
+                role="dialog"
+                aria-modal="true"
+                aria-label="새 버전"
+                onSubmit={e => {
+                  e.preventDefault();
+                  if (value && !invalid) void runUpdate(value);
+                }}
+              >
+                <strong>새 버전</strong>
+                <p>
+                  {serverLabel} 의 {kindText} <code>{remoteSelected.path}</code> 를 내 PC 의 <code>{localLabel}</code> ({describeLocal(localSelected)}) 로 바꿉니다.
+                  {localSelected.name !== name && ` 올라간 ${kindText}의 이름은 서버 쪽 이름(${name})을 따릅니다.`}
+                </p>
+                <p>
+                  지금 버전:{' '}
+                  {current === undefined ? '읽는 중...' : current === null ? '읽지 못했습니다' : current || '기록 없음 (처음 버전을 적는 업데이트)'}
+                  <br />
+                  지금 {kindText}은(는) 같은 폴더의 <code>{moveTo}</code> 로 옮겨 둡니다. (같은 이름이 이미 있으면 뒤에 날짜-시각을 붙입니다)
+                </p>
+                <label className="program-update-ask-field">
+                  <span>
+                    새 버전 <em aria-hidden="true">*</em>
+                  </span>
+                  <input
+                    className="input"
+                    value={versionAsk.value}
+                    onChange={e => setVersionAsk({ ...versionAsk, value: e.target.value })}
+                    placeholder="예: 2.01.1"
+                    maxLength={40}
+                    autoFocus
+                    required
+                    aria-invalid={invalid}
+                  />
+                </label>
+                {invalid && <div className="program-update-warn">영문 · 숫자로 시작하고 영문 · 숫자 · . _ + - 만 쓸 수 있습니다 (예: 2.01.1, 2.1.0-rc1)</div>}
+                <p className="program-update-muted">
+                  {restartTargets.length > 0
+                    ? `업데이트가 끝나면 다음 프로세스를 재시작합니다: ${restartTargets.map(p => p.label || p.id).join(', ')}`
+                    : '재시작할 프로세스를 고르지 않았습니다. (프로세스는 그대로 실행됩니다)'}
+                </p>
+                <div className="program-update-actions">
+                  <button type="button" className="btn btn-secondary" onClick={() => setVersionAsk(null)}>
+                    취소
+                  </button>
+                  <button type="submit" className="btn btn-primary" disabled={!value || invalid}>
+                    <Icon name="upload" />
+                    업데이트
+                  </button>
+                </div>
+              </form>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

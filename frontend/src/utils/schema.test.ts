@@ -1,4 +1,4 @@
-import { baseDirOf, checkFilePattern, conditionFromCommand, effectivePatterns, migrateLegacyMatch, scriptPath, validateProcessConfig } from './schema';
+import { baseDirOf, checkFilePattern, conditionFromCommand, effectivePatterns, logDirPatterns, migrateLegacyMatch, scriptPath, validateProcessConfig } from './schema';
 
 const valid = {
   pollIntervalMs: 5000,
@@ -169,4 +169,9 @@ test('로그는 시작 스크립트 폴더의 한 단계 위부터 찾는다', (
     '/home/ops/*/*/*/*.log',
     '/home/ops/*/*/*/*/*.log',
   ]);
+});
+
+test('로그 폴더를 고르면 그 폴더와 아래 두 단계 폴더의 *.log 를 찾는다', () => {
+  expect(logDirPatterns('/home/ops/app/logs')).toEqual(['/home/ops/app/logs/*.log', '/home/ops/app/logs/*/*.log', '/home/ops/app/logs/*/*/*.log']);
+  for (const pattern of logDirPatterns('/home/ops/app/logs')) expect(checkFilePattern(pattern, false)).toBe('');
 });

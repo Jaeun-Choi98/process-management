@@ -402,10 +402,16 @@ func matchesAny(patterns []string, file string) bool {
 	return false
 }
 
+// logDirPatterns 는 로그 폴더 하나를 패턴으로 바꾼다. 그 폴더와 아래 두 단계 폴더의 *.log (logs/2026/11/app.log 까지)
+// 화면에서 로그 폴더를 [찾아보기]로 고를 때도 같은 규칙이다. (frontend utils/schema.ts logDirPatterns)
+func logDirPatterns(dir string) []string {
+	return []string{dir + "/*.log", dir + "/*/*.log", dir + "/*/*/*.log"}
+}
+
 // migrateLogFile 은 예전 설정을 파일 패턴으로 바꿔 읽는다. 다음에 저장하면 패턴으로 저장된다.
 //
 //	logFile: /a/b/app.log  → logFiles: [/a/b/app.log]
-//	logDir:  /a/logs       → logFiles: [/a/logs/*, /a/logs/*/*]        (폴더 바로 아래와 한 단계 아래 폴더의 파일)
+//	logDir:  /a/logs       → logFiles: [/a/logs/*.log, /a/logs/*/*.log, /a/logs/*/*/*.log]   (logDirPatterns)
 //	configDir: /a/conf     → iniFiles: [/a/conf/*.ini, /a/conf/*/*.ini]
 func migrateLogFile(data []byte, c *Config) {
 	var legacy struct {
@@ -423,7 +429,7 @@ func migrateLogFile(data []byte, c *Config) {
 		if len(p.LogFiles) == 0 {
 			switch {
 			case old.LogDir != "":
-				p.LogFiles = []string{old.LogDir + "/*", old.LogDir + "/*/*"}
+				p.LogFiles = logDirPatterns(old.LogDir)
 			case old.LogFile != "":
 				p.LogFiles = []string{old.LogFile}
 			}

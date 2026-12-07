@@ -266,6 +266,72 @@
 
 .program-update-pane > .program-update-error { margin: 8px 16px 0; }
 
+/* 업데이트 버튼을 누르면 여는 '새 버전' 창 */
+.program-update-ask-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 210;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: var(--overlay);
+}
+
+.program-update-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(520px, 100%);
+  padding: 16px;
+  font-size: 0.8rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.program-update-ask p {
+  margin: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.program-update-ask code { font-family: var(--font-mono); }
+
+.program-update-ask-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.program-update-ask-field span { color: var(--text-muted); }
+.program-update-ask-field em { font-style: normal; color: var(--error); }
+
+.program-update-ask .program-update-actions { justify-content: flex-end; }
+
+/* '다른 버전으로' 창의 버전 목록 */
+.program-update-versions {
+  max-height: 280px;
+  margin: 0;
+  padding: 4px 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+}
+
+.program-update-versions label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.program-update-versions label:hover { background: var(--surface-2); }
+.program-update-versions .program-update-name { font-family: var(--font-mono); }
+
 @media (max-width: 800px) {
   .program-update-panes { grid-template-columns: 1fr; }
   .program-update-pane + .program-update-pane {

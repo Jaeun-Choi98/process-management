@@ -6,6 +6,7 @@ import {
   DEFAULT_RESTART_DELAY_MS,
   DEFAULT_WATCH_INTERVAL_MS,
   baseDirOf,
+  logDirPatterns,
   migrateLegacyMatch,
   scriptPath,
   validateProcessConfig,
@@ -97,11 +98,11 @@ const patternList = (value: string) => {
 };
 
 // 예전 설정 파일을 가져올 때 폴더 · 파일 하나를 패턴으로 바꾼다. (Go 서버의 migrateLogFile 과 같은 규칙)
-//   logDir /a/logs → /a/logs/*, /a/logs/*/*   configDir /a/conf → /a/conf/*.ini, /a/conf/*/*.ini   logFile → 그대로
+//   logDir /a/logs → /a/logs/*.log, /a/logs/*/*.log, /a/logs/*/*/*.log   configDir /a/conf → /a/conf/*.ini, /a/conf/*/*.ini   logFile → 그대로
 const legacyPatterns = (process: object) => {
   const { logDir, configDir, logFile } = process as { logDir?: string; configDir?: string; logFile?: string };
   return {
-    logFiles: logDir ? [`${logDir}/*`, `${logDir}/*/*`] : logFile ? [logFile] : [],
+    logFiles: logDir ? logDirPatterns(logDir) : logFile ? [logFile] : [],
     iniFiles: configDir ? [`${configDir}/*.ini`, `${configDir}/*/*.ini`] : [],
   };
 };
@@ -110,7 +111,7 @@ const legacyPatterns = (process: object) => {
 type PickField = 'startScript' | 'logFiles' | 'iniFiles';
 const PICK_TEXT: Record<PickField, { title: string; help: string }> = {
   startScript: { title: '시작 스크립트 고르기', help: '서버에서 시작 스크립트를 고릅니다' },
-  logFiles: { title: '로그 폴더 고르기', help: '서버에서 로그가 쌓이는 폴더를 고릅니다 (그 폴더와 한 단계 아래의 파일을 봅니다)' },
+  logFiles: { title: '로그 폴더 고르기', help: '서버에서 로그가 쌓이는 폴더를 고릅니다 (그 폴더와 아래 두 단계 폴더의 *.log 를 봅니다)' },
   iniFiles: { title: 'INI 파일 고르기', help: '서버에서 INI 파일을 고릅니다 (여러 번 고르면 더해집니다)' },
 };
 
@@ -238,7 +239,7 @@ const ConfigEditor: React.FC<ConfigEditorProps> = ({ config, scope, onSave, onCl
       updateRow('processes', rowKey, field, path.startsWith(`${baseDir}/`) ? path.slice(baseDir.length + 1) : path);
     } else {
       const current = patternList(rows.processes.find(r => r.key === rowKey)?.[field] ?? '') ?? [];
-      const added = field === 'logFiles' ? [`${path}/*`, `${path}/*/*`] : [path];
+      const added = field === 'logFiles' ? logDirPatterns(path) : [path];
       updateRow('processes', rowKey, field, [...current, ...added.filter(p => !current.includes(p))].join(', '));
     }
     setPicker(null);

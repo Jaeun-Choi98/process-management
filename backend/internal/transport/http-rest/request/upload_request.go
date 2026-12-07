@@ -21,4 +21,14 @@ type UpdateUpload struct {
 	Path string `json:"path" binding:"required"`
 	// 압축 파일 안의 기준 폴더 ( 맨 위 폴더를 벗긴 경로, 예: app. 비우면 압축 파일 전체 )
 	Sub string `json:"sub"`
+	// 새 버전 ( 예: 2.01.1 ). 기존 프로그램은 versions/<이름>@<이전 버전> 으로 옮긴다.
+	Version string `json:"version"`
+}
+
+// SwitchVersion 은 대상을 versions 폴더의 특정 버전으로 바꾸는 요청이다.
+type SwitchVersion struct {
+	// 바꿀 폴더 · 파일 ( 절대 경로 )
+	Path string `json:"path" binding:"required"`
+	// versions/<이름>@<버전> 의 <버전>
+	Version string `json:"version" binding:"required"`
 }

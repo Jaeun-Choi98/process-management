@@ -103,17 +103,20 @@ func TestUpdateOverSSH(t *testing.T) {
 			t.Errorf("temporary folders left: %v", matches)
 		}
 	}
+	version := "2.0.0"
 	update := func(target, kind string, data []byte, size int64) (*UpdateResult, error) {
 		t.Helper()
 		defer leftovers()
-		return monitor.UpdateRemote(ctx, "local", target, kind, BrowserTar(bytes.NewReader(data), size))
+		return monitor.UpdateRemote(ctx, "local", target, kind, version, BrowserTar(bytes.NewReader(data), size))
 	}
+	versions := filepath.Join(home, VersionsDir)
 	read := func(name string) string {
 		data, _ := os.ReadFile(name)
 		return string(data)
 	}
 
-	// 폴더 → 폴더: 기존 폴더는 app.bak.<시각> 으로 남고, 실행 권한은 같은 경로의 기존 파일을 따른다.
+	// 폴더 → 폴더: 기존 폴더는 versions/app@<이전 버전> 으로 옮기고(처음이라 버전을 모르면 prev-<시각>),
+	// 새 버전을 versions/.app.version 에 적는다. 실행 권한은 같은 경로의 기존 파일을 따른다.
 	folder := buildTar(t,
 		tarEntry{name: "app", dir: true},
 		tarEntry{name: "app/run.sh", content: "new"},
@@ -125,7 +128,7 @@ func TestUpdateOverSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Path != app || !strings.HasPrefix(result.Backup, app+".bak.") || result.Files != 3 || result.Bytes != 9 {
+	if result.Path != app || result.Version != "2.0.0" || !strings.HasPrefix(result.Backup, filepath.Join(versions, "app@prev-")) || result.Files != 3 || result.Bytes != 9 {
 		t.Errorf("update result = %+v", result)
 	}
 	if read(filepath.Join(app, "run.sh")) != "new" || read(filepath.Join(app, "sub", "b.txt")) != "b" || read(filepath.Join(result.Backup, "lib", "a.txt")) != "old" {
@@ -141,9 +144,71 @@ func TestUpdateOverSSH(t *testing.T) {
 		t.Errorf("new.txt mode = %v", info.Mode())
 	}
 
+	if read(filepath.Join(versions, ".app.version")) != "2.0.0\n" {
+		t.Errorf("version mark = %q", read(filepath.Join(versions, ".app.version")))
+	}
+	if list, err := monitor.ListVersions(ctx, "local", app); err != nil || list.Current != "2.0.0" || len(list.Versions) != 1 || !strings.HasPrefix(list.Versions[0].Version, "prev-") || list.Versions[0].Type != "dir" {
+		t.Errorf("versions = %+v, %v", list, err)
+	}
+	if list, err := monitor.ListVersions(ctx, "local", jar); err != nil || list.Current != "" || len(list.Versions) != 0 {
+		t.Errorf("versions without record = %+v, %v", list, err)
+	}
+
+	// 다음 업데이트: 2.0.0 이 versions/app@2.0.0 으로 간다. 같은 버전을 다시 올리면 뒤에 시각을 붙인다.
+	version = "2.0.1"
+	if result, err := update(app, UpdateDir, folder, -1); err != nil || result.Backup != filepath.Join(versions, "app@2.0.0") || read(filepath.Join(result.Backup, "new.txt")) != "added" {
+		t.Errorf("second update = %+v, %v", result, err)
+	}
+	if result, err := update(app, UpdateDir, folder, -1); err != nil || result.Backup != filepath.Join(versions, "app@2.0.1") {
+		t.Errorf("same version again = %+v, %v", result, err)
+	}
+	if result, err := update(app, UpdateDir, folder, -1); err != nil || !strings.HasPrefix(result.Backup, filepath.Join(versions, "app@2.0.1-")) {
+		t.Errorf("same version third time = %+v, %v", result, err)
+	}
+	if list, _ := monitor.ListVersions(ctx, "local", app); list == nil || list.Current != "2.0.1" {
+		t.Errorf("versions = %+v", list)
+	}
+
+	// 특정 버전으로 바꾸기: 지금 것(2.0.1)은 versions 로 가고 2.0.0 이 대상 자리로 온다. (2.0.1 이름은 이미 있어 뒤에 시각)
+	switched, err := monitor.SwitchVersion(ctx, "local", app, "2.0.0")
+	if err != nil || switched.Path != app || switched.Version != "2.0.0" || !strings.HasPrefix(switched.Backup, filepath.Join(versions, "app@2.0.1-")) {
+		t.Fatalf("switch = %+v, %v", switched, err)
+	}
+	if _, err := os.Stat(filepath.Join(versions, "app@2.0.0")); !os.IsNotExist(err) {
+		t.Error("switched version must leave the versions folder")
+	}
+	if list, _ := monitor.ListVersions(ctx, "local", app); list == nil || list.Current != "2.0.0" {
+		t.Errorf("versions after switch = %+v", list)
+	}
+	// 다시 앞의 것으로 (뒤에 시각이 붙은 버전도 고를 수 있다)
+	back := strings.TrimPrefix(filepath.Base(switched.Backup), "app@")
+	if result, err := monitor.SwitchVersion(ctx, "local", app, back); err != nil || result.Backup != filepath.Join(versions, "app@2.0.0") || read(filepath.Join(app, "new.txt")) != "added" {
+		t.Errorf("switch back = %+v, %v", result, err)
+	}
+	for name, v := range map[string]string{"missing": "9.9", "bad": "../x"} {
+		if _, err := monitor.SwitchVersion(ctx, "local", app, v); err == nil {
+			t.Errorf("switch %s: no error", name)
+		}
+	}
+	if _, err := monitor.SwitchVersion(ctx, "local", app, "9.9"); err == nil || !strings.Contains(err.Error(), "없습니다") {
+		t.Errorf("switch missing: %v", err)
+	}
+
+	// 버전이 없거나 이상하면, 버전 폴더 자체는 업데이트하지 않는다.
+	for _, bad := range []string{"", "../x", "-1", "1.0 beta", strings.Repeat("1", 41)} {
+		version = bad
+		if _, err := update(app, UpdateDir, folder, -1); !isStatus(err, http.StatusBadRequest) {
+			t.Errorf("version %q: %v", bad, err)
+		}
+	}
+	version = "3.0"
+	if _, err := update(versions, UpdateDir, folder, -1); !isStatus(err, http.StatusBadRequest) {
+		t.Errorf("update versions folder: %v", err)
+	}
+
 	// 파일 → 파일
 	file := buildTar(t, tarEntry{name: "app.jar", content: "new jar"})
-	if result, err := update(jar, UpdateFile, file, -1); err != nil || read(jar) != "new jar" || read(result.Backup) != "old jar" {
+	if result, err := update(jar, UpdateFile, file, -1); err != nil || read(jar) != "new jar" || read(result.Backup) != "old jar" || !strings.HasPrefix(result.Backup, filepath.Join(versions, "app.jar@prev-")) {
 		t.Errorf("file update = %+v, %v", result, err)
 	}
 
@@ -174,13 +239,28 @@ func TestUpdateOverSSH(t *testing.T) {
 	if _, err := update(app, UpdateDir, folder, int64(len(folder))+512); err == nil {
 		t.Error("short body must fail")
 	}
-	if backups, _ := filepath.Glob(app + ".bak.*"); len(backups) != 1 {
-		t.Errorf("backups = %v", backups)
+	if backups, _ := filepath.Glob(filepath.Join(versions, "app@*")); len(backups) != 4 {
+		t.Errorf("versions = %v", backups)
+	}
+	if old, _ := filepath.Glob(app + ".bak.*"); len(old) != 0 {
+		t.Errorf(".bak left = %v", old)
 	}
 
 	// 홈 밖은 바꿀 수 없다.
 	os.WriteFile(filepath.Join(outside, "x"), []byte("x"), 0o644)
 	if _, err := update(filepath.Join(outside, "x"), UpdateFile, buildTar(t, tarEntry{name: "x", content: "y"}), -1); err == nil || !strings.Contains(err.Error(), "홈 폴더 밖") {
 		t.Errorf("update outside home: %v", err)
+	}
+}
+
+func TestVersionLess(t *testing.T) {
+	ordered := []string{"prev-20261207-141632", "1.9", "2.01.0", "2.1.1", "2.01.1-20261207-141759", "2.9", "2.10", "10.0"}
+	for i := 0; i+1 < len(ordered); i++ {
+		if !versionLess(ordered[i], ordered[i+1]) || versionLess(ordered[i+1], ordered[i]) {
+			t.Errorf("%s < %s expected", ordered[i], ordered[i+1])
+		}
+	}
+	if versionLess("2.0", "2.0") {
+		t.Error("equal versions")
 	}
 }

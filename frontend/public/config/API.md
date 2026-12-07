@@ -31,7 +31,7 @@
 | 중지 | `kill -TERM <PID ...>` (PID 는 ps 결과에서 실행 판단 조건으로 찾은 값. 조건이 없으면 중지 · 재시작하지 않음) |
 | 시작 | 아래 명령 (스크립트가 있는 폴더에서 백그라운드로 실행, 출력은 버림) |
 | 프로그램 업데이트 · 폴더 목록 | 홈 폴더 아래인지 확인(`cd ~ && pwd -P` 기준, 심볼릭 링크를 따라간 실제 경로) 뒤 `LC_ALL=C ls -lnAL -- '<폴더>'` |
-| 프로그램 업데이트 · 바꾸기 | 대상 옆 임시 폴더(`.<이름>.update.XXXXXX`)에 `tar --no-same-owner -xzf -` 로 푼 뒤 (Go 서버가 gzip 으로 압축해 보냄), 끝까지 받은 것을 확인하고 `mv <대상> <대상>.bak.<YYYYMMDD-HHmmss>` → `mv <임시>/<이름> <대상>` (실패하면 되돌림) |
+| 프로그램 업데이트 · 바꾸기 | 대상 옆 임시 폴더(`.<이름>.update.XXXXXX`)에 `tar --no-same-owner -xzf -` 로 푼 뒤 (Go 서버가 gzip 으로 압축해 보냄), 끝까지 받은 것을 확인하고 `mv <대상> <대상 폴더>/versions/<이름>@<이전 버전>` → `mv <임시>/<이름> <대상>` (실패하면 되돌림) → 새 버전을 `versions/.<이름>.version` 에 기록 |
 
 ```
 cd '<스크립트 폴더>' || exit 1; nohup '<시작 스크립트>' > /dev/null 2>&1 < /dev/null &
@@ -334,7 +334,7 @@ INI 파일 패턴에 맞는 `path`(절대 경로) 파일을 통째로 읽습니�
 
 ### POST /api/servers/:id/update-upload
 
-받아 둔 압축 파일로 서버의 폴더를 바꿉니다. 본문 `{"upload": "<id>", "path": "/home/ops/myapp", "sub": "app"}`. 응답 · 규칙은 `update`(`kind=dir`)와 같습니다.
+받아 둔 압축 파일로 서버의 폴더를 바꿉니다. 본문 `{"upload": "<id>", "path": "/home/ops/myapp", "sub": "app", "version": "2.01.1"}`. 응답 · 규칙은 `update`(`kind=dir`)와 같습니다.
 `sub` 를 주면 압축 파일 안의 그 폴더(맨 위 폴더를 벗긴 경로)를 기준으로 그 아래만 올립니다. 없는 폴더면 `400`.
 
 ### GET /api/servers/:id/ps
@@ -342,19 +342,34 @@ INI 파일 패턴에 맞는 `path`(절대 경로) 파일을 통째로 읽습니�
 서버에서 지금 실행 중인 프로세스입니다. `조건` 창의 '실행 중인 프로세스에서 고르기' 에 씁니다. (`ps` 결과를 상태 확인과 공유)
 PID 1 · 커널 스레드(`[kworker/0:1]` 등) · 상태 확인용 `ps` 는 뺍니다. 응답 `{"processes": [{"pid": 1234, "cpu": 0.5, "mem": 1.2, "elapsed": "01:02:03", "command": "java -jar /opt/app/app.jar"}]}`
 
-### POST /api/servers/:id/update?path=/home/ops/app&kind=dir
+### GET /api/servers/:id/versions?path=/home/ops/app
+
+지금 버전(`<대상 폴더>/versions/.<이름>.version`, 없으면 `""`)과 `versions/<이름>@<버전>` 목록(높은 버전부터, 숫자는 숫자로 비교, `prev-<시각>` 은 맨 뒤)입니다.
+응답 `{"current": "2.01.1", "versions": [{"version": "2.01.0", "path": "/home/ops/versions/app@2.01.0", "type": "dir", "size": 4096, "modified": "Dec 7 14:17"}]}`.
+화면은 '새 버전' 창에 지금 버전을 미리 채우고, '다른 버전으로' 창에 목록을 보여줍니다.
+
+### POST /api/servers/:id/switch-version
+
+`{"path": "/home/ops/app", "version": "2.01.0"}` → 응답은 `update` 와 같은 형식(`files` · `bytes` 는 0). 대상을 `versions/<이름>@<버전>` 으로 바꿉니다.
+지금 것은 업데이트와 같은 규칙으로 `versions/<이름>@<지금 버전>` 으로 옮기고, 고른 버전을 `.<이름>.version` 에 적습니다. 폴더는 폴더로, 파일은 파일로만 바꿉니다.
+없는 버전 · 종류가 다르면 `502`(서버 메시지), 버전 형식이 틀리면 `400`, 같은 대상을 바꾸는 중이면 `409`. 프로세스는 재시작하지 않습니다. (화면이 고른 프로세스를 재시작)
+
+### POST /api/servers/:id/update?path=/home/ops/app&kind=dir&version=2.01.1
 
 서버의 폴더(`kind=dir`) 또는 파일(`kind=file`)을 본문의 tar 내용으로 바꿉니다. `Content-Type: application/x-tar` 가 필요합니다.
-응답 `200` `{"path": "/home/ops/app", "backup": "/home/ops/app.bak.20261124-153012", "files": 120, "bytes": 35000000}`
+응답 `200` `{"path": "/home/ops/app", "version": "2.01.1", "backup": "/home/ops/versions/app@2.01.0", "files": 120, "bytes": 35000000}`
 
 - tar 의 항목은 모두 대상 이름(파일이면 `app.jar`, 폴더면 `app/` 아래)이어야 하고, 폴더 · 일반 파일만 받습니다. Go 서버가 한 항목씩 확인해 다시 묶어 보냅니다.
-- 기존 대상은 `<대상>.bak.<YYYYMMDD-HHmmss>` 로 이름을 바꿔 남깁니다. (같은 초에 또 하면 `-1`, `-2` … 를 붙입니다) 끝까지 받지 못하거나 확인에 실패하면 대상은 그대로 두고 임시 폴더만 지웁니다.
+- `version` 은 필수입니다. 영문 · 숫자로 시작하고 영문 · 숫자 · `. _ + -` 로 40자까지 (예: `2.01.1`, `2.1.0-rc1`).
+- 기존 대상은 같은 폴더의 `versions/` (없으면 만듦) 안 `<이름>@<이전 버전>` 으로 옮깁니다. 이전 버전은 `versions/.<이름>.version` 에 적힌 값이고, 없으면 `prev-<YYYYMMDD-HHmmss>` 입니다.
+  같은 이름이 이미 있으면(같은 버전을 다시 올림) 뒤에 `-<YYYYMMDD-HHmmss>` (와 `-1`, `-2` …)를 붙입니다. 바꾼 뒤 새 버전을 `.<이름>.version` 에 적습니다.
+  끝까지 받지 못하거나 확인에 실패하면 대상은 그대로 두고 임시 폴더만 지웁니다. 버전 폴더는 지우지 않으므로 필요 없는 버전은 직접 지웁니다.
 - 받은 파일 권한은 644(폴더 755, 서버의 umask 적용)이고, 같은 경로의 기존 파일에 실행 권한이 있었으면 새 파일에도 줍니다. 소유자는 SSH 계정입니다.
 - 이 API 는 프로세스를 재시작하지 않습니다. 화면은 업데이트가 성공하면 고른 프로세스마다 `POST /api/processes/:id/restart` 를 차례로 보냅니다. 최대 30분 걸릴 수 있습니다. 요청한 IP 와 결과를 서버 로그에 남깁니다.
 
 | 상태 코드 | 의미 |
 |---|---|
-| `400` | 경로 · 종류가 올바르지 않음, tar 항목이 대상 이름 밖이거나 폴더 · 파일이 아님 |
+| `400` | 경로 · 종류 · 버전이 올바르지 않음, 대상이 `versions` 폴더, tar 항목이 대상 이름 밖이거나 폴더 · 파일이 아님 |
 | `404` | 없는 서버 |
 | `409` | 같은 대상을 업데이트하는 중 |
 | `415` | `Content-Type: application/x-tar` 가 아님 |

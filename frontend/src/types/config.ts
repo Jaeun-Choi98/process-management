@@ -181,11 +181,28 @@ export interface UploadEntry {
   target?: string;
 }
 
+/** GET /api/servers/:id/versions 응답: 지금 버전과 대상 옆 versions 폴더의 이전 버전들 (높은 버전부터) */
+export interface VersionList {
+  /** 마지막 업데이트 · 바꾸기 때 적은 버전 (기록이 없으면 '') */
+  current: string;
+  versions: {
+    /** versions/<이름>@<버전> 의 <버전> */
+    version: string;
+    path: string;
+    type: 'dir' | 'file';
+    size: number;
+    /** ls 가 보여주는 수정 시각 ("Dec 7 14:17") */
+    modified: string;
+  }[];
+}
+
 /** POST /api/servers/:id/update 응답 */
 export interface UpdateResult {
   /** 바뀐 대상 */
   path: string;
-  /** 이전 내용을 옮겨 둔 경로 (<대상>.bak.YYYYMMDD-HHmmss) */
+  /** 새로 올린 버전 */
+  version: string;
+  /** 이전 프로그램을 옮겨 둔 경로 (대상 옆 versions/<이름>@<이전 버전>) */
   backup: string;
   files: number;
   bytes: number;

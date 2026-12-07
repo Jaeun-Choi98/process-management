@@ -66,6 +66,9 @@ func (ctl *Controller) RoutePath(router *gin.Engine) {
 	// 프로그램 업데이트: 서버의 폴더 · 파일 둘러보기와 바꾸기
 	api.GET("/servers/:id/browse", handleBrowse(monitor))
 	api.GET("/servers/:id/ps", handleRunningProcesses(monitor))
+	// 버전: 대상 옆 versions 폴더의 이전 버전 목록, 특정 버전으로 바꾸기
+	api.GET("/servers/:id/versions", handleListVersions(monitor))
+	api.POST("/servers/:id/switch-version", requireJSON, handleSwitchVersion(monitor))
 	api.POST("/servers/:id/update", requireTar, handleUpdate(monitor))
 	api.POST("/servers/:id/install", requireTar, handleInstall(monitor))
 	// 압축 파일(zip · tar.gz)로 설치 · 업데이트: 먼저 받아 두고(목록 확인) 그것으로 설치 · 업데이트한다.
@@ -397,10 +400,10 @@ func handleBrowse(monitor *processes.Monitor) gin.HandlerFunc {
 // 기존 대상은 '<이름>.bak.<YYYYMMDD-HHmmss>' 로 남긴다. ( 누가 했는지 로그에 남긴다 )
 func handleUpdate(monitor *processes.Monitor) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id, target, kind := c.Param("id"), c.Query("path"), c.Query("kind")
-		logger.Warnf("[REST] program update requested: %s %s (%s, %d bytes), remote: %s", id, target, kind, c.Request.ContentLength, c.ClientIP())
+		id, target, kind, version := c.Param("id"), c.Query("path"), c.Query("kind"), c.Query("version")
+		logger.Warnf("[REST] program update requested: %s %s -> %s (%s, %d bytes), remote: %s", id, target, version, kind, c.Request.ContentLength, c.ClientIP())
 
-		result, err := monitor.UpdateRemote(c.Request.Context(), id, target, kind, processes.BrowserTar(c.Request.Body, c.Request.ContentLength))
+		result, err := monitor.UpdateRemote(c.Request.Context(), id, target, kind, version, processes.BrowserTar(c.Request.Body, c.Request.ContentLength))
 		if err != nil {
 			logger.Warnf("[REST] program update failed: %s %s, err: %v", id, target, err)
 			// 다 받기 전에 실패해도 응답이 브라우저에 닿도록 남은 본문을 마저 읽는다.
@@ -408,7 +411,41 @@ func handleUpdate(monitor *processes.Monitor) gin.HandlerFunc {
 			respondError(c, err)
 			return
 		}
-		logger.Warnf("[REST] program updated: %s %s -> backup %s (%d files, %d bytes)", id, result.Path, result.Backup, result.Files, result.Bytes)
+		logger.Warnf("[REST] program updated: %s %s -> %s, previous moved to %s (%d files, %d bytes)", id, result.Path, result.Version, result.Backup, result.Files, result.Bytes)
+		c.JSON(http.StatusOK, result)
+	}
+}
+
+// GET /api/servers/:id/versions?path=/home/ops/app → {current, versions}: 지금 버전과 versions 폴더의 이전 버전들 ( 최근 수정 순 )
+func handleListVersions(monitor *processes.Monitor) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		list, err := monitor.ListVersions(c.Request.Context(), c.Param("id"), c.Query("path"))
+		if err != nil {
+			respondError(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, list)
+	}
+}
+
+// POST /api/servers/:id/switch-version {path, version}: 대상을 versions 폴더의 그 버전으로 바꾼다. ( 지금 것은 versions 로 옮긴다 )
+func handleSwitchVersion(monitor *processes.Monitor) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var body request.SwitchVersion
+		if err := c.ShouldBindJSON(&body); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "본문 형식이 올바르지 않습니다: " + err.Error()})
+			return
+		}
+		id := c.Param("id")
+		logger.Warnf("[REST] version switch requested: %s %s -> %s, remote: %s", id, body.Path, body.Version, c.ClientIP())
+		result, err := monitor.SwitchVersion(c.Request.Context(), id, body.Path, body.Version)
+		if err != nil {
+			logger.Warnf("[REST] version switch failed: %s %s, err: %v", id, body.Path, err)
+			respondError(c, err)
+			return
+		}
+		logger.Warnf("[REST] version switched: %s %s -> %s, previous moved to %s", id, result.Path, result.Version, result.Backup)
 		c.JSON(http.StatusOK, result)
 	}
 }
@@ -522,15 +559,15 @@ func handleUpdateUpload(monitor *processes.Monitor, uploads *processes.Uploads) 
 			respondError(c, err)
 			return
 		}
-		logger.Warnf("[REST] program update requested: %s %s from %s/%s, remote: %s", id, body.Path, upload.Name, body.Sub, c.ClientIP())
-		result, err := monitor.UpdateRemote(c.Request.Context(), id, body.Path, processes.UpdateDir, src)
+		logger.Warnf("[REST] program update requested: %s %s -> %s from %s/%s, remote: %s", id, body.Path, body.Version, upload.Name, body.Sub, c.ClientIP())
+		result, err := monitor.UpdateRemote(c.Request.Context(), id, body.Path, processes.UpdateDir, body.Version, src)
 		if err != nil {
 			logger.Warnf("[REST] program update failed: %s %s, err: %v", id, body.Path, err)
 			respondError(c, err)
 			return
 		}
 		uploads.Delete(upload.ID)
-		logger.Warnf("[REST] program updated: %s %s -> backup %s (%d files, %d bytes)", id, result.Path, result.Backup, result.Files, result.Bytes)
+		logger.Warnf("[REST] program updated: %s %s -> %s, previous moved to %s (%d files, %d bytes)", id, result.Path, result.Version, result.Backup, result.Files, result.Bytes)
 		c.JSON(http.StatusOK, result)
 	}
 }

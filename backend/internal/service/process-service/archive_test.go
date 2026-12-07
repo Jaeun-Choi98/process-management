@@ -195,7 +195,7 @@ func TestInstallAndUpdateFromArchiveOverSSH(t *testing.T) {
 		t.Errorf("link = %q, %v", target, err)
 	}
 
-	// tar.gz 로 업데이트: 기존 폴더는 .bak 으로 남는다.
+	// tar.gz 로 업데이트: 기존 폴더는 versions/app@prev-<시각> 으로 옮긴다.
 	up, err = uploads.Save("myapp-1.3.tar.gz", bytes.NewReader(makeTarGz(t,
 		archiveItem{name: "myapp-1.3/bin/server", content: "v2", mode: 0o755},
 		archiveItem{name: "myapp-1.3/NEW", content: "new"},
@@ -204,11 +204,11 @@ func TestInstallAndUpdateFromArchiveOverSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	src, _ = up.Source("")
-	updated, err := monitor.UpdateRemote(ctx, "local", app, UpdateDir, src)
+	updated, err := monitor.UpdateRemote(ctx, "local", app, UpdateDir, "1.0", src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(filepath.Join(app, "NEW")); string(data) != "new" || !strings.HasPrefix(updated.Backup, app+".bak.") {
+	if data, _ := os.ReadFile(filepath.Join(app, "NEW")); string(data) != "new" || !strings.HasPrefix(updated.Backup, filepath.Join(filepath.Dir(app), VersionsDir, "myapp@prev-")) {
 		t.Errorf("update = %+v", updated)
 	}
 	if _, err := os.Stat(filepath.Join(updated.Backup, "README")); err != nil {
@@ -216,7 +216,7 @@ func TestInstallAndUpdateFromArchiveOverSSH(t *testing.T) {
 	}
 	// 압축 파일로 파일 하나를 바꿀 수는 없다.
 	os.WriteFile(filepath.Join(home, "one.jar"), []byte("x"), 0o644)
-	if _, err := monitor.UpdateRemote(ctx, "local", filepath.Join(home, "one.jar"), UpdateFile, src); !isStatus(err, http.StatusBadRequest) {
+	if _, err := monitor.UpdateRemote(ctx, "local", filepath.Join(home, "one.jar"), UpdateFile, "1.0", src); !isStatus(err, http.StatusBadRequest) {
 		t.Errorf("archive onto file: %v", err)
 	}
 
@@ -239,7 +239,7 @@ func TestInstallAndUpdateFromArchiveOverSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := monitor.UpdateRemote(ctx, "local", app, UpdateDir, src); err != nil {
+	if _, err := monitor.UpdateRemote(ctx, "local", app, UpdateDir, "1.1", src); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(app, "start.sh")); string(data) != "v3" {
