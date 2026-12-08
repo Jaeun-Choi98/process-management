@@ -9,6 +9,25 @@
                     └ 자동 재시작 감시 (watchIntervalMs 마다)
 ```
 
+## 지원 서버 OS
+
+관리할 서버에 따로 설치할 것(에이전트)은 없습니다. 다만 SSH 만 있으면 되는 것은 아니고, Go 서버가 SSH 로 접속해
+**sh 문법의 스크립트**를 실행하므로 서버에 아래가 있어야 합니다.
+
+- SSH 서버 (비밀번호 로그인)
+- 접속 계정의 로그인 셸이 sh 계열 (`bash`, `sh`). 스크립트를 `sh -c` 로 감싸지 않고 로그인 셸에서 바로 실행하므로 `csh` · `tcsh` 계정은 동작하지 않습니다
+- 기본 명령: `ps -eo`, `ls -ln`, `head`, `tail`, `find`, `tar`, `mktemp`, `mv`, `kill`, `nohup`
+
+| 서버 OS | 지원 | 비고 |
+| --- | --- | --- |
+| Linux (RHEL · Rocky · CentOS · Ubuntu 등) | 지원 | 주 대상입니다 |
+| macOS | 대부분 동작 | 개발 중 macOS 에서 업데이트 · 버전 바꾸기 · 터미널을 확인했습니다. 상태 확인 · 자동 재시작은 따로 확인하지 않았습니다. 기본 셸 `zsh` 계정은 확인하지 않았습니다 |
+| 기타 유닉스 (AIX · Solaris · HP-UX) | 확인 안 함 | `ps` · `ls` 출력 형식, `tar --no-same-owner` 같은 옵션이 달라 상태 확인 · 파일 목록 · 업데이트가 깨질 수 있습니다 |
+| Windows | 지원 안 함 | Windows OpenSSH 의 기본 셸은 cmd · PowerShell 이라 스크립트가 돌지 않습니다. 기본 셸을 WSL · Git Bash 로 바꿔도 Windows 프로세스 · 서비스는 관리할 수 없습니다 |
+
+**터미널**은 SSH 셸을 그대로 여는 기능이라 OS 와 상관없이 접속됩니다. (Windows 면 cmd · PowerShell 창)
+Go 서버(이 프로그램) 자체는 서버 OS 와 별개입니다. Linux · Windows · macOS 용으로 빌드됩니다. (Windows 에서 실행해 보지는 않았습니다)
+
 ## 설계 원칙
 
 - **정해진 명령만 실행**: 설정에는 명령을 적지 않고, 프로세스를 찾을 조건(`matchName` · `matchArgs` 또는 `matchRegex`)과 로그 · INI 파일 패턴 ·
