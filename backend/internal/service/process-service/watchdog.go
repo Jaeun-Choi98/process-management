@@ -20,6 +20,8 @@ import (
 const (
 	defaultWatchInterval = 10 * time.Second
 	defaultRestartDelay  = 30 * time.Second
+	// 자동으로 시작했는데 이만큼 연달아 뜨지 않으면 자동 재시작을 멈춘다.
+	maxStartFailures = 3
 )
 
 // watchInterval 은 자동 재시작 확인 주기다. (설정에 없으면 기본값)
@@ -39,8 +41,10 @@ func (c *Config) restartDelay() time.Duration {
 }
 
 type WatchStatus struct {
-	// 화면에서 중지해 자동 재시작이 멈춘 상태. 시작 · 재시작하면 다시 켜진다.
+	// 자동 재시작이 멈춘 상태. 시작 · 재시작하면 다시 켜진다.
 	Paused bool `json:"paused,omitempty"`
+	// 멈춘 이유가 '시작해도 계속 뜨지 않음' 이면 true, 화면에서 중지했으면 false
+	GaveUp bool `json:"gaveUp,omitempty"`
 	// Go 서버가 켜진 뒤 자동으로 시작한 횟수
 	Restarts int `json:"restarts"`
 	// 마지막으로 자동 시작한 시각
@@ -52,6 +56,9 @@ type WatchStatus struct {
 // watchState 는 Go 서버 메모리에만 둔다. Go 서버를 다시 켜면 '중지로 멈춤' 도 풀린다.
 type watchState struct {
 	paused bool
+	gaveUp bool
+	// 자동으로 시작했는데 뜨지 않은 연속 횟수. maxStartFailures 가 되면 멈춘다. (중복 실행이 쌓이지 않도록)
+	failures int
 	// 마지막 시작 시각 (자동 · 화면 모두). 이후 재시작 대기 동안은 자동으로 시작하지 않는다.
 	lastAttempt   time.Time
 	restarts      int
@@ -75,24 +82,29 @@ func (m *Monitor) StartWatchdog() {
 	m.stopWatchdog = cancel
 	go func() {
 		// 확인 주기가 설정에서 바뀔 수 있으므로 매번 설정에서 읽어 다음 확인까지 기다린다.
-		interval := defaultWatchInterval
+		// 확인을 기다리지 않고 주기마다 시작한다. 응답 없는 서버는 그 서버의 확인만 늦어진다. (watchOnce 가 건너뜀)
 		for {
+			interval := defaultWatchInterval
+			if config, err := m.store.Load(); err == nil {
+				interval = config.watchInterval()
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(interval):
-				interval = m.watchOnce(ctx)
+				go m.watchOnce(ctx)
 			}
 		}
 	}()
 }
 
-// watchOnce 는 자동 재시작을 켠 모든 프로세스를 서버마다 동시에 한 번 확인하고, 다음 확인까지의 간격을 돌려준다.
-func (m *Monitor) watchOnce(ctx context.Context) time.Duration {
+// watchOnce 는 자동 재시작을 켠 모든 프로세스를 서버마다 동시에 한 번 확인하고, 모두 끝나면 돌아온다.
+// 앞의 확인이 아직 끝나지 않은 서버는 건너뛴다.
+func (m *Monitor) watchOnce(ctx context.Context) {
 	config, err := m.store.Load()
 	if err != nil {
 		logger.Errorf("[WATCHDOG] failed to load processes config, err: %v", err)
-		return defaultWatchInterval
+		return
 	}
 	delay := config.restartDelay()
 	servers := map[string]Server{}
@@ -113,9 +125,21 @@ func (m *Monitor) watchOnce(ctx context.Context) time.Duration {
 		if !ok {
 			continue
 		}
+		m.mu.Lock()
+		running := m.watching[serverID]
+		m.watching[serverID] = true
+		m.mu.Unlock()
+		if running {
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				m.mu.Lock()
+				delete(m.watching, serverID)
+				m.mu.Unlock()
+			}()
 			snapshot := m.ps(ctx, server, false)
 			for _, p := range list {
 				m.watchProcess(ctx, server, p, snapshot, delay)
@@ -123,7 +147,6 @@ func (m *Monitor) watchOnce(ctx context.Context) time.Duration {
 		}()
 	}
 	wg.Wait()
-	return config.watchInterval()
 }
 
 func (m *Monitor) watchProcess(ctx context.Context, server Server, process Process, snapshot psSnapshot, delay time.Duration) {
@@ -135,7 +158,7 @@ func (m *Monitor) watchProcess(ctx context.Context, server Server, process Proce
 		return
 	}
 	if len(findInstances(process, snapshot.rows)) > 0 {
-		state.lastError = ""
+		state.lastError, state.failures = "", 0
 		m.mu.Unlock()
 		return
 	}
@@ -148,7 +171,7 @@ func (m *Monitor) watchProcess(ctx context.Context, server Server, process Proce
 	state.lastAttempt = time.Now()
 	m.mu.Unlock()
 
-	err := m.runStart(ctx, server, process)
+	_, err := m.startAndCheck(ctx, server, process)
 
 	m.mu.Lock()
 	delete(m.busy, process.ID)
@@ -156,15 +179,24 @@ func (m *Monitor) watchProcess(ctx context.Context, server Server, process Proce
 	state.lastRestartAt = time.Now()
 	state.lastError = ""
 	if err != nil {
+		state.failures++
 		state.lastError = err.Error()
+		if state.failures >= maxStartFailures {
+			state.paused, state.gaveUp = true, true
+		}
+	} else {
+		state.failures = 0
 	}
-	restarts := state.restarts
+	restarts, failures, gaveUp := state.restarts, state.failures, state.gaveUp
 	m.mu.Unlock()
 
-	if err != nil {
-		logger.Errorf("[WATCHDOG] %s: 조건에 맞는 프로세스가 없어 시작했지만 실패 (%d번째), err: %v", process.ID, restarts, err)
-	} else {
-		logger.Warnf("[WATCHDOG] %s: 조건에 맞는 프로세스가 없어 시작 스크립트를 실행했습니다 (%d번째)", process.ID, restarts)
+	switch {
+	case gaveUp:
+		logger.Errorf("[WATCHDOG] %s: 시작 스크립트를 %d번 연달아 실행했지만 프로세스가 뜨지 않아 자동 재시작을 멈춥니다 (화면에서 시작하면 다시 켜짐), err: %v", process.ID, failures, err)
+	case err != nil:
+		logger.Errorf("[WATCHDOG] %s: 조건에 맞는 프로세스가 없어 시작했지만 실패 (%d번째, 연속 %d번), err: %v", process.ID, restarts, failures, err)
+	default:
+		logger.Warnf("[WATCHDOG] %s: 조건에 맞는 프로세스가 없어 시작했습니다 (%d번째)", process.ID, restarts)
 	}
 }
 
@@ -179,6 +211,7 @@ func (m *Monitor) watchStatus(process Process) *WatchStatus {
 	defer m.mu.Unlock()
 	if state := m.watches[process.ID]; state != nil {
 		status.Paused = state.paused
+		status.GaveUp = state.gaveUp
 		status.Restarts = state.restarts
 		status.LastError = state.lastError
 		if !state.lastRestartAt.IsZero() {

@@ -62,6 +62,8 @@ func (m *Monitor) OpenTerminal(serverID string, cols, rows int) (*Terminal, erro
 	if err != nil {
 		return nil, err
 	}
+	// 서버가 갑자기 꺼지면 연결을 끊어 터미널 창에 '연결이 끊겼습니다' 를 보여준다. (공용 연결 목록에는 없으므로 key 는 비운다)
+	go m.remote.keepAlive("", client)
 	t, err := startShell(client, cols, rows)
 	if err != nil {
 		client.Close()

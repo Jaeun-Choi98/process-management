@@ -19,13 +19,24 @@ const (
 	commandTimeout = 30 * time.Second
 	// 중지(kill) 후 프로세스가 사라지기를 기다리는 최대 시간
 	stopWaitTimeout = 10 * time.Second
-	maxLogLines     = 2000
+	// 시작 스크립트 출력(앞부분)을 남기는 곳 (SSH 계정의 홈 아래) · 남기는 최대 크기 · 실패 때 보여줄 줄 수
+	startLogDir      = ".process-management"
+	startLogMaxBytes = 64 << 10
+	startLogLines    = 20
+	maxLogLines      = 2000
 	// 로그 폴더 목록에 보여줄 최대 항목 수 (최근 수정 순)
 	maxLogEntries = 1000
 	// 실행 중인 프로세스 목록. 서버에서 실행하는 명령은 이것과 tail, kill, 시작 스크립트뿐이다.
 	psArgs    = "ps -eo pid=,pcpu=,pmem=,etime=,args="
 	psCommand = "LC_ALL=C " + psArgs
 )
+
+// statusWaitTimeout 은 상태 조회가 서버 응답을 기다리는 최대 시간이다. 넘으면 그 서버만 '응답 대기' 오류로 보여준다.
+// (ps 는 끝까지 실행해 결과를 캐시에 남긴다) 응답 없는 서버 하나가 화면 전체의 새로고침을 막지 않도록. (테스트에서 줄인다)
+var statusWaitTimeout = 10 * time.Second
+
+// startCheckTimeout 은 시작 스크립트를 실행한 뒤 조건에 맞는 프로세스가 보이기를 기다리는 최대 시간이다. (테스트에서 줄인다)
+var startCheckTimeout = 5 * time.Second
 
 // UserError 는 화면에 그대로 보여줄 요청 오류. Status 는 HTTP 상태 코드.
 type UserError struct {
@@ -82,6 +93,8 @@ type Monitor struct {
 	watches map[string]*watchState
 	// 자동 재시작 감시를 멈춘다. (StartWatchdog 전에는 nil)
 	stopWatchdog context.CancelFunc
+	// 자동 재시작 확인이 진행 중인 서버 id. 응답 없는 서버의 확인이 끝나지 않아도 다른 서버는 계속 확인한다.
+	watching map[string]bool
 	// 화면에서 연 서버 터미널 (id → 터미널)
 	terminals map[string]*Terminal
 }
@@ -94,6 +107,7 @@ func NewMonitor(store *Store, knownHostsPath string) *Monitor {
 		serverLocks: map[string]*sync.Mutex{},
 		busy:        map[string]bool{},
 		watches:     map[string]*watchState{},
+		watching:    map[string]bool{},
 		terminals:   map[string]*Terminal{},
 	}
 }
@@ -137,12 +151,14 @@ func (m *Monitor) GroupStatus(ctx context.Context, slug string) ([]ServerStatus,
 		}
 	}
 
-	result := make([]ServerStatus, len(servers))
-	var wg sync.WaitGroup
+	type indexed struct {
+		i      int
+		status ServerStatus
+	}
+	// 늦게 끝난 서버도 막히지 않게 서버 수만큼 담을 수 있게 한다.
+	done := make(chan indexed, len(servers))
 	for i, server := range servers {
-		wg.Add(1)
 		go func() {
-			defer wg.Done()
 			snapshot := m.ps(ctx, server, false)
 			status := ServerStatus{ID: server.ID, CheckedAt: snapshot.at, Processes: []ProcessStatus{}}
 			if snapshot.err != nil {
@@ -158,10 +174,31 @@ func (m *Monitor) GroupStatus(ctx context.Context, slug string) ([]ServerStatus,
 					}
 				}
 			}
-			result[i] = status
+			done <- indexed{i, status}
 		}()
 	}
-	wg.Wait()
+
+	result := make([]ServerStatus, len(servers))
+	finished := make([]bool, len(servers))
+	timer := time.NewTimer(statusWaitTimeout)
+	defer timer.Stop()
+collect:
+	for range servers {
+		select {
+		case r := <-done:
+			result[r.i], finished[r.i] = r.status, true
+		case <-timer.C:
+			break collect
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	for i, server := range servers {
+		if !finished[i] {
+			result[i] = ServerStatus{ID: server.ID, CheckedAt: time.Now(), Processes: []ProcessStatus{},
+				Error: fmt.Sprintf("%s 넘게 서버 응답이 없습니다 (서버가 꺼졌거나 네트워크가 끊겼을 수 있습니다. 계속 확인 중)", statusWaitTimeout)}
+		}
+	}
 	return result, nil
 }
 
@@ -192,9 +229,9 @@ func (m *Monitor) Control(ctx context.Context, processID, action string) (string
 	// 화면에서 중지하면 다시 시작할 때까지 자동 재시작을 멈춘다. (중지하자마자 감시가 다시 켜지 않도록 먼저 표시)
 	// 시작 · 재시작하면 다시 켜고, 프로세스가 뜰 때까지 재시작 대기(restartDelayMs) 동안은 감시가 따로 시작하지 않게 한다.
 	if state := m.watch(processID); action == "stop" {
-		state.paused = true
+		state.paused, state.gaveUp = true, false
 	} else {
-		state.paused, state.lastAttempt = false, time.Now()
+		state.paused, state.gaveUp, state.failures, state.lastAttempt = false, false, 0, time.Now()
 	}
 	m.mu.Unlock()
 	defer func() {
@@ -239,20 +276,72 @@ func (m *Monitor) Control(ctx context.Context, processID, action string) (string
 	}
 
 	if action != "stop" {
-		if err := m.runStart(ctx, server, process); err != nil {
+		started, err := m.startAndCheck(ctx, server, process)
+		if err != nil {
 			return "", err
 		}
-		messages = append(messages, "시작 명령을 보냈습니다")
+		if len(started) > 0 {
+			messages = append(messages, fmt.Sprintf("시작했습니다 (PID %s)", pidList(started)))
+		} else {
+			messages = append(messages, "시작 명령을 보냈습니다")
+		}
 	}
 	return strings.Join(messages, " · "), nil
 }
 
+// startAndCheck 는 시작 스크립트를 실행하고, 조건이 있으면 조건에 맞는 프로세스가 보일 때까지 최대 startCheckTimeout 기다린다.
+// 보이지 않으면 시작 스크립트 출력의 마지막 줄들을 담은 오류를 돌려준다. (환경 변수가 없어 java 를 못 찾는 경우 등)
+func (m *Monitor) startAndCheck(ctx context.Context, server Server, process Process) ([]Instance, error) {
+	if err := m.runStart(ctx, server, process); err != nil {
+		return nil, err
+	}
+	if !process.hasCondition() {
+		return nil, nil
+	}
+	for deadline := time.Now().Add(startCheckTimeout); ; {
+		snapshot := m.ps(ctx, server, true)
+		if snapshot.err == nil {
+			if instances := findInstances(process, snapshot.rows); len(instances) > 0 {
+				return instances, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+
+	logFile := fmt.Sprintf("~/%s/start-%s.log", startLogDir, process.ID)
+	message := fmt.Sprintf("시작 스크립트를 실행했지만 %s 안에 조건에 맞는 프로세스가 보이지 않습니다.", startCheckTimeout)
+	readCtx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	output, _ := m.remote.run(readCtx, server, fmt.Sprintf(`tail -n %d "$HOME/%s/start-%s.log" 2>/dev/null; exit 0`, startLogLines, startLogDir, process.ID))
+	if output = strings.TrimRight(output, "\n"); output != "" {
+		return nil, fmt.Errorf("%s\n스크립트 출력 (%s 마지막 %d줄):\n%s", message, logFile, startLogLines, output)
+	}
+	return nil, fmt.Errorf("%s\n스크립트 출력은 없습니다. (%s)", message, logFile)
+}
+
 // runStart 는 시작 스크립트를 스크립트가 있는 폴더에서 백그라운드로 실행한다. (끝나기를 기다리지 않는다)
+//   - SSH 명령 실행은 .bash_profile · .profile · .bashrc 를 읽지 않아 JAVA_HOME · PATH 같은 환경 변수가 없으므로,
+//     계정의 셸을 로그인 · 대화형(-li)으로 실행해 터미널에서 로그인해 실행한 것과 같은 환경을 만든다.
+//     bash 로그인 셸은 .bashrc 를 직접 읽지 않으므로 한 번 더 읽는다. (.bash_profile 이 이미 읽었으면 두 번 읽는다)
+//     대화형이어야 .bashrc 앞의 '대화형이 아니면 끝' 검사를 지난다. 출력에 'no job control in this shell' 한 줄이 남는다.
+//   - 출력의 앞부분(startLogMaxBytes)은 ~/.process-management/start-<id>.log 에 남기고 나머지는 버린다.
+//     (계속 표준 출력에 쓰는 프로그램이어도 파일이 커지지 않는다)
+//   - 출력을 받는 쪽(sh -c ... cat)의 명령줄에는 경로 · 이름을 넣지 않는다. 실행 판단 조건에 잘못 걸리지 않도록.
+//   - 모든 출력을 SSH 밖으로 돌려야 세션이 끝난다. HUP 은 무시해 세션이 끝나도 같이 죽지 않게 한다. (nohup 과 같음)
 func (m *Monitor) runStart(ctx context.Context, server Server, process Process) error {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	// "cd && nohup ... &" 로 쓰면 cd 까지 묶인 서브셸이 백그라운드로 남아 SSH 출력을 붙잡으므로 세션이 끝나지 않는다.
-	command := fmt.Sprintf("cd '%s' || exit 1; nohup '%s' > /dev/null 2>&1 < /dev/null &", path.Dir(process.StartScript), process.StartScript)
+	dir, script := path.Dir(process.StartScript), process.StartScript
+	command := fmt.Sprintf(`trap '' HUP
+cd '%[1]s' || exit 1
+[ -f '%[2]s' ] && [ -x '%[2]s' ] || { echo '시작 스크립트가 없거나 실행 권한이 없습니다: %[2]s' >&2; exit 1; }
+d="$HOME/%[3]s"
+[ -d "$d" ] || mkdir -p -- "$d" || exit 1
+"${SHELL:-/bin/sh}" -lic "[ -n \"\$BASH_VERSION\" ] && [ -f ~/.bashrc ] && . ~/.bashrc; cd '%[1]s' && exec '%[2]s'" < /dev/null 2>&1 | PM_LOG="$d/start-%[4]s.log" sh -c 'head -c %[5]d > "$PM_LOG"; exec cat > /dev/null' > /dev/null 2>&1 &`,
+		dir, script, startLogDir, process.ID, startLogMaxBytes)
 	_, err := m.remote.run(ctx, server, command)
 
 	m.mu.Lock()

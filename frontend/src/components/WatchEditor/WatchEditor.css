@@ -118,7 +118,7 @@
 .watch-editor-ok-text { color: var(--success); }
 .watch-editor-warn-text,
 .watch-editor-warn { color: var(--warning); }
-.watch-editor-error-text { color: var(--error); }
+.watch-editor-error-text { color: var(--error); white-space: pre-wrap; word-break: break-word; }
 
 .watch-editor-error {
   padding: 6px 10px;

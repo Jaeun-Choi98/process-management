@@ -146,7 +146,10 @@ const WatchEditor: React.FC<WatchEditorProps> = ({ process: target, serverLabel,
               지금: 조건에 맞는 프로세스 {status.instances.length}개
               {watch && ` · 자동 시작 ${watch.restarts}회`}
               {watch?.lastRestartAt && ` (마지막 ${new Date(watch.lastRestartAt).toLocaleString()})`}
-              {watch?.paused && ' · 화면에서 중지해 자동 재시작이 멈춘 상태 (시작 · 재시작하면 다시 켜집니다)'}
+              {watch?.paused &&
+                (watch.gaveUp
+                  ? ' · 시작 스크립트를 연달아 실행했지만 뜨지 않아 자동 재시작이 멈춘 상태 (원인을 고친 뒤 시작 · 재시작하면 다시 켜집니다)'
+                  : ' · 화면에서 중지해 자동 재시작이 멈춘 상태 (시작 · 재시작하면 다시 켜집니다)')}
               {watch?.lastError && <div className="watch-editor-error-text">오류: {watch.lastError}</div>}
             </div>
           )}

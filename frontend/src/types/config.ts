@@ -101,8 +101,10 @@ export interface ServerStatus {
 
 /** 자동 재시작을 켠 프로세스의 자동 재시작 상태. Go 서버 메모리에만 있다. (실행 여부는 instances 로 본다) */
 export interface WatchStatus {
-  /** 화면에서 중지해 자동 재시작이 멈춘 상태. 시작 · 재시작하면 다시 켜진다. */
+  /** 자동 재시작이 멈춘 상태. 시작 · 재시작하면 다시 켜진다. */
   paused?: boolean;
+  /** 멈춘 이유가 '시작 스크립트를 연달아 실행해도 뜨지 않음' 이면 true (아니면 화면에서 중지) */
+  gaveUp?: boolean;
   /** Go 서버가 켜진 뒤 자동으로 시작한 횟수 */
   restarts: number;
   lastRestartAt?: string;

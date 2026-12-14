@@ -50,6 +50,8 @@ const autoRestartBadge = (process: ProcessEntry, watch: WatchStatus | undefined,
   ]
     .filter(Boolean)
     .join('\n');
+  if (watch.paused && watch.gaveUp)
+    return { text: '자동 재시작 멈춤', kind: 'error', title: `시작 스크립트를 연달아 실행했지만 프로세스가 뜨지 않아 멈췄습니다. 원인을 고친 뒤 시작 · 재시작하면 다시 켜집니다.\n${detail}` };
   if (watch.paused) return { text: '자동 재시작 멈춤', kind: 'muted', title: `화면에서 중지해 멈췄습니다. 시작 · 재시작하면 다시 켜집니다.\n${detail}` };
   if (watch.lastError) return { text: '자동 재시작 오류', kind: 'error', title: detail };
   if (!running) return { text: '중지됨 · 재시작 대기', kind: 'warn', title: detail };
