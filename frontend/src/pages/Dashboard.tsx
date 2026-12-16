@@ -6,12 +6,13 @@ import ConfigEditor from '../components/ConfigEditor/ConfigEditor';
 import LogViewer, { FileRoot } from '../components/LogViewer/LogViewer';
 import WatchEditor from '../components/WatchEditor/WatchEditor';
 import MarkdownDialog from '../components/MarkdownDialog/MarkdownDialog';
+import UsersDialog from '../components/UsersDialog/UsersDialog';
 import ProgramUpdate from '../components/ProgramUpdate/ProgramUpdate';
 import ProgramInstall from '../components/ProgramInstall/ProgramInstall';
 import ServerCard from '../components/ServerCard/ServerCard';
 import StatusSidebar, { ServerView } from '../components/StatusSidebar/StatusSidebar';
 import { DEFAULT_POLL_INTERVAL_MS, hasCondition } from '../utils/schema';
-import { GroupEntry, ProcessConfig, ProcessEntry, ServerEntry, ServerStatus } from '../types/config';
+import { GroupEntry, Me, ProcessConfig, ProcessEntry, ServerEntry, ServerStatus } from '../types/config';
 import { useGroupStatus } from '../hooks/useGroupStatus';
 import { useProcessConfig } from '../hooks/useProcessConfig';
 import './Dashboard.css';
@@ -28,10 +29,12 @@ interface DashboardProps {
   /** URL 의 그룹 slug. "all" 이면 전체 그룹 */
   slug: string;
   navigate: (to: string) => void;
+  /** 로그인한 사용자 (읽는 중이면 null) */
+  me: Me | null;
   onLogout: () => void;
 }
 
-const Dashboard: React.FC<DashboardProps> = ({ slug, navigate, onLogout }) => {
+const Dashboard: React.FC<DashboardProps> = ({ slug, navigate, me, onLogout }) => {
   const { config, loading, error, reload, refresh, save, apply } = useProcessConfig();
   const [filter, setFilter] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
@@ -47,6 +50,7 @@ const Dashboard: React.FC<DashboardProps> = ({ slug, navigate, onLogout }) => {
   const [updateTarget, setUpdateTarget] = useState<ServerEntry | null>(null);
   /** 열려 있는 안내문 팝업 */
   const [doc, setDoc] = useState<(typeof DOCS)[number] | null>(null);
+  const [usersOpen, setUsersOpen] = useState(false);
   /** 열려 있는 프로그램 설치 창의 서버 */
   const [installTarget, setInstallTarget] = useState<ServerEntry | null>(null);
   /** 열려 있는 터미널 창의 서버 */
@@ -102,6 +106,7 @@ const Dashboard: React.FC<DashboardProps> = ({ slug, navigate, onLogout }) => {
   const closeInstall = useCallback(() => setInstallTarget(null), []);
   const closeTerminalDialog = useCallback(() => setTerminalTarget(null), []);
   const closeDoc = useCallback(() => setDoc(null), []);
+  const closeUsers = useCallback(() => setUsersOpen(false), []);
   /** 화면 밖(설치 · 자동 조건)에서 설정이 바뀌면 서버가 돌려준 설정으로 바꾸고 상태를 다시 읽는다. */
   const applyConfig = useCallback(
     (next: ProcessConfig) => {
@@ -155,7 +160,7 @@ const Dashboard: React.FC<DashboardProps> = ({ slug, navigate, onLogout }) => {
 
   return (
     <div>
-      <Header groups={groups} currentSlug={slug} navigate={navigate} onLogout={onLogout} />
+      <Header groups={groups} currentSlug={slug} navigate={navigate} me={me} onOpenUsers={() => setUsersOpen(true)} onLogout={onLogout} />
       <div className="page">
         <div className="dashboard-layout">
           {config && (
@@ -272,6 +277,7 @@ const Dashboard: React.FC<DashboardProps> = ({ slug, navigate, onLogout }) => {
         />
       )}
       {doc && <MarkdownDialog file={doc.file} title={doc.title} icon={doc.icon} onClose={closeDoc} />}
+      {usersOpen && me?.admin && <UsersDialog onClose={closeUsers} />}
       {installTarget && (
         <ProgramInstall
           server={installTarget}

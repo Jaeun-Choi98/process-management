@@ -101,7 +101,7 @@ Go 서버(이 프로그램) 자체는 서버 OS 와 별개입니다. Linux · Wi
   바꾼 파일과 같은 폴더에 있는 프로세스가 처음에 체크됩니다. 실행 판단 조건과 시작 스크립트가 있어야 재시작할 수 있습니다)
   업데이트가 실패하면 재시작하지 않습니다.
 
-> ⚠ 로그인이 없습니다. 화면에 접속할 수 있는 사람은 누구나 설정을 바꾸고 프로세스를 중지할 수 있으므로
+> ⚠ 로그인한 사람(관리자 · 관리자가 추가한 사용자)은 누구나 설정을 바꾸고 프로세스를 중지할 수 있습니다. 사용자 관리만 관리자 전용입니다.
 > 내부망에서만 여세요. 상태를 바꾸는 요청은 `Content-Type: application/json` 을 요구해 다른 사이트를 통한
 > 요청(CSRF)만 막습니다. (프로그램 업데이트는 `application/x-tar`) 제어 요청은 요청한 IP 와 함께 서버 로그에 남습니다.
 
@@ -192,8 +192,12 @@ npm install
 npm start
 ```
 
-**로그인 계정**: `backend/internal/config/config.go` 의 상수 `AuthUser` 와, 비밀번호를 sha256 으로 바꾼 값 `AuthPasswordSHA256` 에 넣고 빌드합니다.
-비밀번호 자체는 소스에 남지 않습니다. `AuthPasswordSHA256` 이 비어 있으면 아무도 로그인할 수 없습니다. (토큰 만료 시간만 `env.ini` `[AUTH] SESSION_MIN`)
+**로그인 계정**
+- **관리자**: `backend/internal/config/config.go` 의 상수 `AuthUser`(기본 `admin`)와 비밀번호의 sha256 `AuthPasswordSHA256`(기본 `admin1234`)입니다. 바꾸려면 값을 고치고 다시 빌드합니다. 비밀번호 자체는 소스에 남지 않습니다.
+- **사용자**: 관리자가 화면 오른쪽 위 `사용자 관리` 에서 추가 · 수정 · 삭제합니다. 사용자 관리 말고는 관리자와 같은 기능을 씁니다.
+  `env.ini` `[AUTH] USERS_FILE`(기본 `./data/users.json`, 0600)에 저장하며, 아이디는 HMAC-SHA256(키는 `config.go` 의 `AuthUserIDKey`), 비밀번호는 bcrypt 로 바꿔 저장해 파일을 열어도 알 수 없습니다. 이름만 그대로 저장해 목록에 보입니다.
+  `AuthUserIDKey` 를 바꾸면 저장된 사용자는 모두 로그인할 수 없습니다. 사용자의 아이디 · 비밀번호를 바꾸거나 지우면 그 사용자는 바로 로그아웃됩니다.
+- 토큰 만료 시간은 `env.ini` `[AUTH] SESSION_MIN`. 서버 로그에는 로그인 아이디를 남기지 않고 이름만 남깁니다.
 
 ```bash
 printf '%s' '비밀번호' | sha256sum        # Linux   (echo 는 줄바꿈이 붙어 값이 달라짐)
@@ -242,6 +246,7 @@ frontend/src/
     MarkdownDialog/          config/README.md · API.md 를 팝업으로 표시 (사이드바 아래 버튼)
     TerminalDialog/          서버 터미널 창 (xterm.js, 출력은 fetch 스트림 · 입력은 POST)
   pages/Login.tsx            로그인 화면 (새 탭 · 새 브라우저 · 토큰 만료 시)
+  components/UsersDialog/    사용자 관리 (관리자만: 추가 · 수정 · 삭제)
   pages/Dashboard.tsx        그룹 → 서버 → 프로세스 화면 구성, 검색, 사이드바 이동
   App.tsx                    로그인 여부, 경로 라우팅 (/ → /all)
   setupProxy.js              npm start 에서 /api 를 Go 서버로 전달
@@ -255,7 +260,7 @@ backend/
     app/                     시작 · 종료 순서
     config/                  env.ini 로더
     container/               설정 저장소 · 모니터 · REST 서버 조립
-    service/auth-service/    로그인 (config 패키지의 계정 상수, sha256 비교, 탭별 토큰 · 만료 · 연속 실패 잠금)
+    service/auth-service/    로그인 (관리자는 config 패키지 상수 · sha256, 사용자는 사용자 파일 · HMAC 아이디 · bcrypt, 탭별 토큰 · 만료 · 연속 실패 잠금, 사용자 관리)
     service/process-service/
       config.go              설정 타입 · 검사 · 저장 (비밀번호 유지 규칙)
       remote.go              SSH 연결 재사용 · 명령 실행 · known_hosts 확인

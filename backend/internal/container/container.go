@@ -35,10 +35,10 @@ func NewContainer(cfg *config.Configuration) {
 	// 설치 · 업데이트용 압축 파일 임시 보관 ( 전에 남은 파일은 지운다 )
 	uploads := processes.NewUploads(cfg.UploadDir, cfg.UploadMaxBytes)
 
-	// 화면 로그인 ( 계정은 config 패키지 상수, 만료 시간은 env.ini [AUTH] SESSION_MIN )
-	authenticator := auth.New(config.AuthUser, config.AuthPasswordSHA256, time.Duration(cfg.AuthSessionMinutes)*time.Minute)
+	// 화면 로그인 ( 관리자 계정은 config 패키지 상수, 사용자 파일 · 만료 시간은 env.ini [AUTH] )
+	authenticator := auth.New(config.AuthUser, config.AuthPasswordSHA256, cfg.AuthUsersFile, config.AuthUserIDKey, time.Duration(cfg.AuthSessionMinutes)*time.Minute)
 	if !authenticator.Configured() {
-		logger.Errorf("[AUTH] config.AuthUser · AuthPasswordSHA256(16진수 64자) 가 설정되지 않아 로그인할 수 없습니다")
+		logger.Errorf("[AUTH] config.AuthUser · AuthPasswordSHA256(16진수 64자) 가 설정되지 않아 관리자로 로그인할 수 없습니다")
 	}
 
 	n.restServer = rest.New(cfg, controller.NewController(store, monitor, uploads, authenticator), monitor)

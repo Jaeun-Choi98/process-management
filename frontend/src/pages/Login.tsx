@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
 import Icon from '../components/Icon/Icon';
 import { login } from '../api/auth';
+import { Me } from '../types/config';
 import './Login.css';
 
 interface LoginProps {
-  onLogin: () => void;
+  onLogin: (me: Me) => void;
 }
 
 /**
- * 로그인 화면. 계정은 Go 서버 소스(internal/config/config.go)에 있다.
+ * 로그인 화면. 관리자 계정은 Go 서버 소스(internal/config/config.go)에 있고, 다른 사용자는 관리자가 [사용자 관리]에서 추가한다.
  * 새 탭 · 새 브라우저 창으로 들어오면 토큰이 없어 이 화면부터 보인다.
  */
 const Login: React.FC<LoginProps> = ({ onLogin }) => {
@@ -22,8 +23,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
     setSubmitting(true);
     setError(null);
     try {
-      await login(user.trim(), password);
-      onLogin();
+      onLogin(await login(user.trim(), password));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setPassword('');

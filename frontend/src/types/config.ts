@@ -218,3 +218,18 @@ export interface ProcessInstance {
   elapsed: string;
   command: string;
 }
+
+/** POST /api/login · GET /api/me: 이 탭에 로그인한 사용자 */
+export interface Me {
+  name: string;
+  /** 관리자(코드에 있는 계정)만 사용자를 추가 · 수정 · 삭제한다. */
+  admin: boolean;
+}
+
+/** GET /api/users: 관리자가 추가한 사용자. 아이디 · 비밀번호는 되돌릴 수 없게 저장하므로 없다. */
+export interface UserEntry {
+  key: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+}

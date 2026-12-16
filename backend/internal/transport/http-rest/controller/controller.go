@@ -38,14 +38,22 @@ func (ctl *Controller) RoutePath(router *gin.Engine) {
 	public.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
-	// 로그인 ( 계정은 config 패키지 상수 ). 아래 API 는 모두 로그인한 토큰이 있어야 한다.
+	// 로그인 ( 관리자는 config 패키지 상수, 사용자는 사용자 파일 ). 아래 API 는 모두 로그인한 토큰이 있어야 한다.
 	public.POST("/login", requireJSON, handleLogin(a))
 	// 전체 로그 내려받기는 링크로 받으므로 토큰 대신 1회용 표(POST /api/download-ticket)로 확인한다.
 	public.GET("/processes/:id/log/download", middleware.RequireTicket(a), handleDownloadLog(monitor))
 
 	api := router.Group("/api", middleware.RequireAuth(a))
 	api.POST("/logout", handleLogout(a))
+	api.GET("/me", handleMe)
 	api.POST("/download-ticket", handleDownloadTicket(a))
+
+	// 사용자 관리: 관리자만
+	users := api.Group("/users", middleware.RequireAdmin())
+	users.GET("", handleListUsers(a))
+	users.POST("", requireJSON, handleAddUser(a))
+	users.PUT("/:key", requireJSON, handleUpdateUser(a))
+	users.DELETE("/:key", handleDeleteUser(a))
 
 	// 로그 레벨 조회 및 실행 중 변경 ( 재기동 시 env.ini 값으로 복귀 )
 	// ex) curl 'host/log-config?level=debug'
@@ -129,7 +137,8 @@ func requireContentType(contentType string) gin.HandlerFunc {
 	}
 }
 
-// POST /api/login {user, password} → {token}
+// POST /api/login {user, password} → {token, name, admin}
+// 로그에는 아이디를 남기지 않는다. (사용자 파일에 아이디를 되돌릴 수 없게 저장하므로)
 func handleLogin(a *auth.Auth) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req request.Login
@@ -137,20 +146,93 @@ func handleLogin(a *auth.Auth) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "아이디와 비밀번호를 입력하세요"})
 			return
 		}
-		token, err := a.Login(req.User, req.Password, c.ClientIP())
+		token, session, err := a.Login(req.User, req.Password, c.ClientIP())
 		if err != nil {
-			var authErr *auth.Error
-			if errors.As(err, &authErr) {
-				logger.Warnf("[REST] login failed: %q, remote: %s, err: %v", req.User, c.ClientIP(), err)
-				c.JSON(authErr.Status, gin.H{"error": authErr.Message})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			logger.Warnf("[REST] login failed, remote: %s, err: %v", c.ClientIP(), err)
+			respondAuthError(c, err)
 			return
 		}
-		logger.Infof("[REST] login: %q, remote: %s", req.User, c.ClientIP())
-		c.JSON(http.StatusOK, gin.H{"token": token})
+		logger.Infof("[REST] login: %s (admin: %v), remote: %s", session.Name, session.Admin, c.ClientIP())
+		c.JSON(http.StatusOK, gin.H{"token": token, "name": session.Name, "admin": session.Admin})
 	}
+}
+
+// GET /api/me → {name, admin}: 이 탭에 로그인한 사용자 ( 새로고침해도 화면이 관리자인지 알 수 있게 )
+func handleMe(c *gin.Context) {
+	session, _ := c.Value(middleware.SessionKey).(auth.Session)
+	c.JSON(http.StatusOK, session)
+}
+
+// GET /api/users → [{key, name, createdAt, updatedAt}]: 관리자가 추가한 사용자 ( 아이디 · 비밀번호는 저장하지 않으므로 없다 )
+func handleListUsers(a *auth.Auth) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		list, err := a.ListUsers()
+		if err != nil {
+			respondAuthError(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, list)
+	}
+}
+
+// POST /api/users {id, name, password} → 추가한 사용자
+func handleAddUser(a *auth.Auth) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var body request.UserCreate
+		if err := c.ShouldBindJSON(&body); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "아이디 · 이름 · 비밀번호를 입력하세요"})
+			return
+		}
+		user, err := a.AddUser(body.ID, body.Name, body.Password)
+		if err != nil {
+			respondAuthError(c, err)
+			return
+		}
+		logger.Warnf("[REST] user added: %s (%s), remote: %s", user.Name, user.Key, c.ClientIP())
+		c.JSON(http.StatusOK, user)
+	}
+}
+
+// PUT /api/users/:key {name, id?, password?} → 바꾼 사용자. id · password 가 비어 있으면 그대로 둔다.
+func handleUpdateUser(a *auth.Auth) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var body request.UserUpdate
+		if err := c.ShouldBindJSON(&body); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "이름을 입력하세요"})
+			return
+		}
+		user, err := a.UpdateUser(c.Param("key"), auth.UserChange{Name: body.Name, ID: body.ID, Password: body.Password})
+		if err != nil {
+			respondAuthError(c, err)
+			return
+		}
+		logger.Warnf("[REST] user updated: %s (%s, id changed: %v, password changed: %v), remote: %s", user.Name, user.Key, body.ID != "", body.Password != "", c.ClientIP())
+		c.JSON(http.StatusOK, user)
+	}
+}
+
+// DELETE /api/users/:key: 사용자를 지우고 그 사용자의 로그인을 끊는다.
+func handleDeleteUser(a *auth.Auth) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if err := a.DeleteUser(c.Param("key")); err != nil {
+			respondAuthError(c, err)
+			return
+		}
+		logger.Warnf("[REST] user deleted: %s, remote: %s", c.Param("key"), c.ClientIP())
+		c.Status(http.StatusNoContent)
+	}
+}
+
+// respondAuthError 는 화면에 보여줄 오류(auth.Error)는 그 상태 코드로, 파일 읽기 · 쓰기 실패 등은 500 으로 응답한다.
+func respondAuthError(c *gin.Context, err error) {
+	var authErr *auth.Error
+	if errors.As(err, &authErr) {
+		c.JSON(authErr.Status, gin.H{"error": authErr.Message})
+		return
+	}
+	logger.Errorf("[REST] auth: %v", err)
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "사용자 파일을 처리하지 못했습니다: " + err.Error()})
 }
 
 // POST /api/logout: 이 탭의 토큰을 지운다.

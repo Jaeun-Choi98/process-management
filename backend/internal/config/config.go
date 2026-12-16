@@ -12,14 +12,18 @@ const (
 	PRODUCT = 1
 )
 
-// 화면 로그인 계정. 비밀번호는 sha256 값(16진수 64자)만 둔다. 바꾸려면 여기를 고치고 다시 빌드한다.
+// 화면 로그인 관리자 계정 (기본 admin / admin1234). 비밀번호는 sha256 값(16진수 64자)만 둔다. 바꾸려면 여기를 고치고 다시 빌드한다.
+// 관리자만 사용자를 추가 · 수정 · 삭제할 수 있고, 사용자는 env.ini [AUTH] USERS_FILE 에 저장한다.
 //
 //	Linux : printf '%s' '비밀번호' | sha256sum
 //	macOS : printf '%s' '비밀번호' | shasum -a 256
 //	( echo 는 끝에 줄바꿈이 붙어 값이 달라지므로 printf 를 쓴다 )
+//
+// AuthUserIDKey 는 사용자 파일의 아이디를 HMAC-SHA256 으로 저장할 때 쓰는 키다. 바꾸면 저장된 사용자가 모두 로그인할 수 없다.
 const (
 	AuthUser           = "admin"
-	AuthPasswordSHA256 = ""
+	AuthPasswordSHA256 = "ac9689e2272427085e35b9d3e3e8bed88cb3434828b43b86fc0596cad4c6e270"
+	AuthUserIDKey      = "f7789dc4f6940c393170c40932e7f492427f08e2b36fb444e79197e63be87783"
 )
 
 type Configuration struct {
@@ -44,8 +48,10 @@ type Configuration struct {
 	UploadDir      string
 	UploadMaxBytes int64
 
-	// 화면 로그인 토큰 만료 시간(분). 계정은 위의 AuthUser · AuthPasswordSHA256 상수.
+	// 화면 로그인 토큰 만료 시간(분). 관리자 계정은 위의 AuthUser · AuthPasswordSHA256 상수.
 	AuthSessionMinutes int
+	// 관리자가 추가한 사용자 파일 ( 아이디는 HMAC, 비밀번호는 bcrypt, 0600 )
+	AuthUsersFile string
 
 	// log
 	LogLevel string
@@ -75,6 +81,7 @@ func NewConfiguration() (*Configuration, error) {
 		UploadDir:          cfgFile.Section("UPLOAD").Key("DIR").MustString("./data/upload"),
 		UploadMaxBytes:     cfgFile.Section("UPLOAD").Key("MAX_MB").MustInt64(4096) << 20,
 		AuthSessionMinutes: cfgFile.Section("AUTH").Key("SESSION_MIN").MustInt(60),
+		AuthUsersFile:      cfgFile.Section("AUTH").Key("USERS_FILE").MustString("./data/users.json"),
 		LogLevel:           cfgFile.Section("LOG").Key("LEVEL").MustString("INFO"),
 
 		DeployMode: cfgFile.Section("DEPLOY_SATE").Key("MODE").MustInt(TEST),

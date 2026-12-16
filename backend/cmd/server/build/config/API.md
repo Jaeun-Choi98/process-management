@@ -73,7 +73,8 @@ d="$HOME/.process-management"
 
 ### POST /api/login
 
-`{"user": "admin", "password": "..."}` → `{"token": "<64자>"}`. 계정은 Go 서버 `internal/config/config.go` 의 `AuthUser` · `AuthPasswordSHA256`(비밀번호의 sha256, 16진수) 상수입니다.
+`{"user": "admin", "password": "..."}` → `{"token": "<64자>", "name": "관리자", "admin": true}`.
+관리자 계정은 Go 서버 `internal/config/config.go` 의 `AuthUser` · `AuthPasswordSHA256`(비밀번호의 sha256, 16진수) 상수이고, 그 밖의 아이디는 사용자 파일(`[AUTH] USERS_FILE`)에서 찾습니다. (`admin` 은 `false`)
 토큰은 Go 서버 메모리에만 있어 Go 서버를 다시 시작하면 모두 만료되고, `SESSION_MIN`(기본 60분) 동안 쓰지 않아도 만료됩니다.
 
 | 상태 코드 | 의미 |
@@ -81,11 +82,28 @@ d="$HOME/.process-management"
 | `400` | 아이디 또는 비밀번호가 비어 있음 |
 | `401` | 아이디 또는 비밀번호가 맞지 않음 |
 | `429` | 같은 IP 에서 5번 연달아 틀려 1분 동안 막힘 |
-| `503` | `AuthUser` 가 비어 있거나 `AuthPasswordSHA256` 이 16진수 64자가 아님 |
 
 ### POST /api/logout
 
 이 토큰을 만료시킵니다. `204`.
+
+### GET /api/me
+
+이 토큰으로 로그인한 사용자 `{"name": "김운영", "admin": false}`. 화면은 새로고침 뒤 관리자인지 다시 알 때 씁니다.
+
+### 사용자 관리 (관리자만)
+
+관리자 토큰이 아니면 `403`. 사용자 파일에는 아이디를 HMAC-SHA256, 비밀번호를 bcrypt 로 저장하므로 응답에도 아이디 · 비밀번호는 없습니다.
+아이디는 영문 · 숫자 · `. _ @ -` 3~32자(대소문자 구분, `admin` 불가), 이름은 1~30자, 비밀번호는 8자 이상 72바이트 이하입니다.
+
+| 요청 | 본문 | 응답 |
+|---|---|---|
+| `GET /api/users` | | `[{"key", "name", "createdAt", "updatedAt"}]` |
+| `POST /api/users` | `{"id", "name", "password"}` | 추가한 사용자 |
+| `PUT /api/users/:key` | `{"name", "id"?, "password"?}` (비우면 그대로) | 바꾼 사용자. 아이디 · 비밀번호를 바꾸면 그 사용자의 토큰이 모두 만료 |
+| `DELETE /api/users/:key` | | `204`. 그 사용자의 토큰이 모두 만료 |
+
+`400` 형식이 틀림 · `404` 없는 사용자 · `409` 아이디 · 이름이 겹침.
 
 ### POST /api/download-ticket
 
